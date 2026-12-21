@@ -462,6 +462,10 @@ export class IcloudAuthService implements IcloudAuthLike {
     // `404 Not Found` (matches the working `icloud.js` AUTH_HEADERS). The Origin
     // tracks the (possibly `.com.cn`) auth host; the OAuth widget/redirect stay
     // GLOBAL even in CN (preserve — matches Apple's auth widget).
+    //
+    // `X-Apple-Frame-Id` must echo `X-Apple-OAuth-State` (the browser sends both
+    // with the same value). Since 2026-12-11 Apple answers `signin/init` with
+    // `503 Service Temporarily Unavailable` when it is missing.
     const authOrigin = new URL(this.endpoints.AUTH).origin;
     const headers: Record<string, string> = {
       Accept: 'application/json',
@@ -475,6 +479,7 @@ export class IcloudAuthService implements IcloudAuthLike {
       'X-Apple-OAuth-Response-Mode': 'web_message',
       'X-Apple-OAuth-Response-Type': 'code',
       'X-Apple-OAuth-State': this.clientId,
+      'X-Apple-Frame-Id': this.clientId,
       'X-Apple-Widget-Key': OAUTH.CLIENT_ID,
       'X-Apple-I-FD-Client-Info': JSON.stringify({
         U: DEFAULT_USER_AGENT,
