@@ -14,7 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   blocks dependency install scripts unless approved) or that cannot load
   (e.g. no libsecret on Linux) no longer crashes `require('jsicloud')`. Callers
   that pass `password` and an `encryptionKeyFile` never load it. Keychain calls
-  that do need it fail with a `PyiCloudException` explaining the fix.
+  that do need it now fail at that call (not at import) with the new
+  `PyiCloudKeychainUnavailableException` (a `PyiCloudException`) explaining the
+  fix. This includes `IcloudAuthService.create` when encryption is on (the
+  default) and no `encryptionKeyFile` is given.
+- `SecretsService.getPassword` prompts for the password in an interactive
+  session when the keychain is unavailable, as it already did for an empty one.
+- The `jsicloud` CLI no longer needs the keychain when it is not used: with
+  `--password` it signs in without touching keytar (it skips the "Save password
+  in keyring?" offer and the stale-password cleanup), and when it cannot read a
+  password it says why before "No password supplied".
 
 ### Security
 

@@ -78,13 +78,56 @@ describe('lazy keytar loading', () => {
     }
   });
 
-  it('loads keytar once and reuses it', () => {
-    const factory = jest.fn(() => ({ getPassword: jest.fn() }));
+  it('caches a failed load instead of retrying require on every keychain call', () => {
+    // A throwing jest.doMock factory is re-run on each require (a failed module
+    // is not registered), so the factory count really measures loadKeytar's cache.
+    const factory = jest.fn(() => {
+      throw new Error('keytar.node missing');
+    });
     jest.doMock('keytar', factory);
     jest.isolateModules(() => {
       const { loadKeytar } = require('../src/secrets/keytar-loader');
-      expect(loadKeytar()).toBe(loadKeytar());
+      const {
+        PyiCloudKeychainUnavailableException: Unavailable,
+      } = require('../src/exceptions/icloud.exceptions');
+      expect(() => loadKeytar()).toThrow(Unavailable);
+      expect(() => loadKeytar()).toThrow(Unavailable);
     });
     expect(factory).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('SecretsService.getPassword with an unavailable keychain', () => {
+  function isolatedSecrets() {
+    mockBrokenKeytar();
+    let SecretsService!: typeof import('../src/secrets/secrets.service').SecretsService;
+    let Unavailable!: typeof import('../src/exceptions/icloud.exceptions').PyiCloudKeychainUnavailableException;
+    jest.isolateModules(() => {
+      ({ SecretsService } = require('../src/secrets/secrets.service'));
+      ({
+        PyiCloudKeychainUnavailableException: Unavailable,
+      } = require('../src/exceptions/icloud.exceptions'));
+    });
+    return { SecretsService, Unavailable };
+  }
+
+  it('prompts for the password when interactive', async () => {
+    const { SecretsService } = isolatedSecrets();
+    const secrets = new SecretsService();
+    const prompt = jest
+      .spyOn(
+        secrets as unknown as { promptForPassword: () => Promise<string> },
+        'promptForPassword',
+      )
+      .mockResolvedValue('typed-pw');
+
+    await expect(secrets.getPassword('user@example.com', true)).resolves.toBe('typed-pw');
+    expect(prompt).toHaveBeenCalledWith('user@example.com');
+  });
+
+  it('throws PyiCloudKeychainUnavailableException when non-interactive', async () => {
+    const { SecretsService, Unavailable } = isolatedSecrets();
+    const err = await new SecretsService().getPassword('user@example.com', false).catch((e) => e);
+    expect(err).toBeInstanceOf(Unavailable);
   });
 });

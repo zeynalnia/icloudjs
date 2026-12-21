@@ -9,6 +9,7 @@
  *   ├── PyiCloudFailedLoginException                   (SIBLING of API exc, NOT a child)
  *   ├── PyiCloud2SARequiredException
  *   ├── PyiCloudNoStoredPasswordAvailableException
+ *   ├── PyiCloudKeychainUnavailableException           (jsicloud-only: keytar failed to load)
  *   └── PyiCloudNoDevicesException
  *
  * Every subclass sets `this.name` and calls `Object.setPrototypeOf(this, X.prototype)`
@@ -114,6 +115,21 @@ export class PyiCloudNoStoredPasswordAvailableException extends PyiCloudExceptio
     super(message);
     this.name = 'PyiCloudNoStoredPasswordAvailableException';
     Object.setPrototypeOf(this, PyiCloudNoStoredPasswordAvailableException.prototype);
+  }
+}
+
+/**
+ * The OS keychain cannot be used because the native `keytar` module failed to
+ * load (binary never built, or the platform secret store such as libsecret is
+ * missing). Distinct from {@link PyiCloudNoStoredPasswordAvailableException}:
+ * the keychain is not merely empty, it is unreachable, so callers that can do
+ * without it (e.g. prompt for the password instead) should fall back.
+ */
+export class PyiCloudKeychainUnavailableException extends PyiCloudException {
+  constructor(message?: string) {
+    super(message);
+    this.name = 'PyiCloudKeychainUnavailableException';
+    Object.setPrototypeOf(this, PyiCloudKeychainUnavailableException.prototype);
   }
 }
 

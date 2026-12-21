@@ -64,7 +64,6 @@
     "@types/jest": "^30.0.0",
     "@types/node": "^20.14.0",
     "@types/tough-cookie": "^4.0.5",
-    "@types/uuid": "^9.0.8",
     "@typescript-eslint/eslint-plugin": "^8.60.1",
     "@typescript-eslint/parser": "^8.60.1",
     "eslint": "^8.57.0",

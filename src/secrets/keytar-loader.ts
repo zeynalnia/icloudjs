@@ -10,25 +10,29 @@
  * install scripts unless the project approves them) or when the platform
  * secret store library (libsecret on Linux) is absent.
  */
-import { PyiCloudException } from '../exceptions/icloud.exceptions';
+import { PyiCloudKeychainUnavailableException } from '../exceptions/icloud.exceptions';
 
 export type Keytar = typeof import('keytar');
 
 let cached: Keytar | undefined;
+let loadError: PyiCloudKeychainUnavailableException | undefined;
 
 /**
- * Load `keytar` on first use and cache it.
+ * Load `keytar` on first use and cache the outcome. A failed load is cached
+ * too: the missing binary will not appear mid-process, so later keychain calls
+ * fail fast with the same error instead of retrying `require`.
  *
- * @throws PyiCloudException when the native module cannot be loaded, naming
- *         the cause and the ways around it.
+ * @throws PyiCloudKeychainUnavailableException when the native module cannot
+ *         be loaded, naming the cause and the ways around it.
  */
 export function loadKeytar(): Keytar {
   if (cached) return cached;
+  if (loadError) throw loadError;
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     cached = require('keytar') as Keytar;
   } catch (err) {
-    throw new PyiCloudException(
+    loadError = new PyiCloudKeychainUnavailableException(
       'The OS keychain is unavailable: the native "keytar" module could not be ' +
         `loaded (${(err as Error).message}). Pass the password explicitly and set ` +
         'encryptionKeyFile (or encrypt: false) to avoid the keychain, or install ' +
@@ -36,6 +40,7 @@ export function loadKeytar(): Keytar {
         '`npm install-scripts approve keytar`, then reinstall). On Linux the ' +
         'keychain also needs libsecret.',
     );
+    throw loadError;
   }
   return cached;
 }

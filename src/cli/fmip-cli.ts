@@ -33,7 +33,11 @@ import { promises as fs } from 'fs';
 import * as path from 'path';
 import { Command } from 'commander';
 
-import { PyiCloudFailedLoginException } from '../exceptions/icloud.exceptions';
+import {
+  PyiCloudFailedLoginException,
+  PyiCloudKeychainUnavailableException,
+  PyiCloudNoStoredPasswordAvailableException,
+} from '../exceptions/icloud.exceptions';
 import { SecretsService } from '../secrets/secrets.service';
 import { SessionKeyService } from '../secrets/session-key.service';
 import { AppleDevice } from '../services/findmyiphone.service';
@@ -301,6 +305,22 @@ export function buildProgram(): Command {
  */
 class UsageExit extends Error {}
 
+/**
+ * Run an optional keychain operation, returning `fallback` when the keychain
+ * is unavailable (keytar failed to load). Used for the CLI's best-effort
+ * keychain chores (offering to save / clearing a stale stored password) so a
+ * run that never needed the keychain is not killed by its absence. Any other
+ * error propagates.
+ */
+async function keychainOr<T>(op: () => Promise<T>, fallback: T): Promise<T> {
+  try {
+    return await op();
+  } catch (err) {
+    if (err instanceof PyiCloudKeychainUnavailableException) return fallback;
+    throw err;
+  }
+}
+
 /** Normalise commander's parsed options into a typed {@link CliOptions}. */
 function parseArgs(argv: string[]): CliOptions {
   const program = buildProgram();
@@ -395,9 +415,14 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<void> {
     if (!password) {
       try {
         password = await deps.secrets.getPassword(username, interactive);
-      } catch {
+      } catch (err) {
         // Non-interactive + no stored password → fall through to the usage
-        // error below (argparse `parser.error("No password supplied")`).
+        // error below (argparse `parser.error("No password supplied")`). Any
+        // other cause (e.g. the keychain itself is unavailable) is reported
+        // first so the user sees why and how to fix it.
+        if (!(err instanceof PyiCloudNoStoredPasswordAvailableException)) {
+          deps.errlog((err as Error).message);
+        }
         password = '';
       }
     }
@@ -447,10 +472,15 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<void> {
         options.encryptionKeyFile,
       );
 
-      // Offer to persist a freshly-typed password.
+      // Offer to persist a freshly-typed password. Only interactive runs ask,
+      // and only when the keychain is usable: a run that avoids the keychain
+      // (keytar failed to load) must not die after a successful sign-in.
       if (
-        !(await deps.secrets.passwordExistsInKeyring(username)) &&
         interactive &&
+        !(await keychainOr(
+          () => deps.secrets.passwordExistsInKeyring(username),
+          true,
+        )) &&
         (await deps.confirm('Save password in keyring?'))
       ) {
         await deps.secrets.storePasswordInKeyring(username, password);
@@ -502,7 +532,14 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<void> {
 
       // We just used a stored password and it did not work — delete it so the
       // next attempt prompts afresh.
-      if (await deps.secrets.passwordExistsInKeyring(username)) {
+      // Without a usable keychain nothing can be stored, so there is nothing
+      // to delete; fall through to the normal "Bad username or password".
+      if (
+        await keychainOr(
+          () => deps.secrets.passwordExistsInKeyring(username),
+          false,
+        )
+      ) {
         await deps.secrets.deletePasswordInKeyring(username);
       }
 
