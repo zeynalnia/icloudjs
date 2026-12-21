@@ -30,8 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`@types/tough-cookie` is no longer needed). Cookie files saved by earlier
   versions load unchanged. The `CookieJar` and `Cookie` types in the public
   typings (`SessionStore.jar`, `IcloudHttpService.getAllCookies()`) now come
-  from tough-cookie 6. Code that used tough-cookie 4's `CookieJar.Serialized`
-  namespace type must switch to the exported `SerializedCookieJar`.
+  from tough-cookie 6. jsicloud never exported `CookieJar.Serialized`; this
+  only affects your own code that used `@types/tough-cookie` types such as
+  `CookieJar.Serialized` (now `SerializedCookieJar`). Minor tough-cookie 6
+  behaviour differences: Secure cookies are now sent to `http://localhost`, and
+  calendar-invalid Expires dates (e.g. 31 Feb) now yield a session cookie.
 
 ## [2.1.1] - 2026-12-20
 
