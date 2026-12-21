@@ -30,7 +30,10 @@ import { IcloudAuthService } from '../src/auth/icloud-auth.service';
 import { SessionStore } from '../src/session/session-store';
 import { Endpoints, IcloudHttpService } from '../src/session/icloud-http.service';
 import { OAUTH } from '../src/constants';
-import { PyiCloudAPIResponseException } from '../src/exceptions/icloud.exceptions';
+import {
+  PyiCloudAPIResponseException,
+  PyiCloudFailedLoginException,
+} from '../src/exceptions/icloud.exceptions';
 
 import { installMockRouter } from './helpers/mock-router';
 import { makeAuthService, stubSecrets } from './helpers/make-service';
@@ -203,6 +206,25 @@ describe('validate2faCode (2FA path uses 000000)', () => {
     const ok = await service.validate2faCode('999999');
     expect(ok).toBe(false);
     // Still untrusted / still requires 2FA.
+    expect(service.requires2fa).toBe(true);
+  });
+
+  it('returns false for Apple\'s real wrong-code shape (400 service_errors "-21669")', async () => {
+    const service = await auth({ accountName: REQUIRES_2FA_USER });
+
+    nock.cleanAll();
+    nock('https://idmsa.apple.com')
+      .post('/appleauth/auth/verify/trusteddevice/securitycode')
+      .reply(
+        400,
+        {
+          service_errors: [{ code: '-21669', message: 'Incorrect verification code.' }],
+          hasError: true,
+        },
+        { 'Content-Type': 'application/json' },
+      );
+
+    expect(await service.validate2faCode('999999')).toBe(false);
     expect(service.requires2fa).toBe(true);
   });
 
@@ -483,6 +505,8 @@ describe('China mode (hosts .com.cn) + GLOBAL OAuth redirect', () => {
     let widgetKeyHeader: string | undefined;
     let originHeader: string | undefined;
     let fdClientInfoHeader: string | undefined;
+    let oauthStateHeader: string | undefined;
+    let frameIdHeader: string | undefined;
 
     // OAuth widget warm-up on the CN host (required before signin/init).
     nock('https://idmsa.apple.com.cn')
@@ -503,6 +527,8 @@ describe('China mode (hosts .com.cn) + GLOBAL OAuth redirect', () => {
         widgetKeyHeader = h['x-apple-widget-key'];
         originHeader = h['origin'];
         fdClientInfoHeader = h['x-apple-i-fd-client-info'];
+        oauthStateHeader = h['x-apple-oauth-state'];
+        frameIdHeader = h['x-apple-frame-id'];
         return [
           200,
           {
@@ -568,6 +594,10 @@ describe('China mode (hosts .com.cn) + GLOBAL OAuth redirect', () => {
     expect(fdClientInfoHeader).toBeDefined();
     expect(JSON.parse(fdClientInfoHeader as string)).toMatchObject({ V: '1.1' });
 
+    // Apple 503s signin/init without X-Apple-Frame-Id; it must echo the OAuth state.
+    expect(oauthStateHeader).toMatch(/^auth-/);
+    expect(frameIdHeader).toBe(oauthStateHeader);
+
     // The CN account-login fixture still resolved correctly.
     expect(service.getWebserviceUrl('drivews')).toBe(
       'https://p31-drivews.icloud.com:443',
@@ -614,5 +644,132 @@ describe('withFamily option', () => {
     // The false flag reaches the constructed FindMyiPhone service.
     const fmip = await service.findMyiPhone();
     expect((fmip as unknown as { withFamily: boolean }).withFamily).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 8. getAuthHeaders — X-Apple-Frame-Id
+// ---------------------------------------------------------------------------
+
+describe('getAuthHeaders — X-Apple-Frame-Id', () => {
+  it('sends X-Apple-Frame-Id equal to X-Apple-OAuth-State (Apple 503s signin/init without it)', async () => {
+    const service = await auth();
+    const headers = service.getAuthHeaders();
+    expect(headers['X-Apple-OAuth-State']).toMatch(/^auth-/);
+    expect(headers['X-Apple-Frame-Id']).toBe(headers['X-Apple-OAuth-State']);
+  });
+
+  it('keeps X-Apple-Frame-Id when overrides are applied (2FA path)', async () => {
+    const service = await auth();
+    const headers = service.getAuthHeaders({ Accept: 'application/json' });
+    expect(headers['X-Apple-Frame-Id']).toBe(headers['X-Apple-OAuth-State']);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 9. Sign-in failures surface Apple's actual reason
+// ---------------------------------------------------------------------------
+
+describe('sign-in failures', () => {
+  const SRP_INIT = {
+    iteration: 1000,
+    salt: Buffer.alloc(16, 1).toString('base64'),
+    protocol: 's2k',
+    b: Buffer.alloc(256, 7).toString('base64'),
+    c: 'srp-challenge',
+  };
+
+  /** Fresh (no session) sign-in against interceptors only — no catch-all router. */
+  async function signInWith(
+    init: { status: number; body: unknown; contentType?: string },
+    complete?: { status: number; body: unknown },
+  ): Promise<unknown> {
+    nock.cleanAll();
+    resetAuthState();
+    nock('https://idmsa.apple.com')
+      .get('/appleauth/auth/authorize/signin')
+      .query(true)
+      .reply(200, '<html></html>', { 'Content-Type': 'text/html' });
+    nock('https://idmsa.apple.com')
+      .post('/appleauth/auth/signin/init')
+      .query(true)
+      .reply(init.status, init.body as nock.Body, {
+        'Content-Type': init.contentType ?? 'application/json',
+      });
+    if (complete) {
+      nock('https://idmsa.apple.com')
+        .post('/appleauth/auth/signin/complete')
+        .query(true)
+        .reply(complete.status, complete.body as nock.Body, {
+          'Content-Type': 'application/json',
+        });
+    }
+
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jsicloud-signin-fail-'));
+    cleanups.push(async () => {
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    });
+
+    try {
+      await IcloudAuthService.create(
+        { accountName: AUTHENTICATED_USER, password: VALID_PASSWORD, cookieDir: dir, encrypt: false },
+        stubSecrets(),
+      );
+    } catch (err) {
+      return err;
+    }
+    throw new Error('expected sign-in to fail');
+  }
+
+  it('reports a locked account (403 -20209 on signin/complete) instead of continuing', async () => {
+    const err = await signInWith(
+      { status: 200, body: SRP_INIT },
+      {
+        status: 403,
+        body: {
+          serviceErrors: [
+            { code: '-20209', message: 'This Apple Account has been locked for security reasons.' },
+          ],
+        },
+      },
+    );
+    expect(err).toBeInstanceOf(PyiCloudFailedLoginException);
+    const e = err as PyiCloudFailedLoginException;
+    expect(e.message).toMatch(/^Apple Account is locked for security reasons\. Unlock it at https:\/\/iforgot\.apple\.com\./);
+    expect(e.message).toContain('Apple responded: This Apple Account has been locked for security reasons. (-20209)');
+    expect(e.apiError?.code).toBe(-20209);
+  });
+
+  it('keeps "Invalid email/password combination." for Apple\'s bad-credentials code (-20101)', async () => {
+    const err = await signInWith(
+      { status: 200, body: SRP_INIT },
+      {
+        status: 401,
+        body: { serviceErrors: [{ code: '-20101', message: 'Your Apple Account or password was incorrect.' }] },
+      },
+    );
+    expect((err as Error).message).toMatch(/^Invalid email\/password combination\./);
+    expect((err as PyiCloudFailedLoginException).apiError?.code).toBe(-20101);
+  });
+
+  it('does not blame the password for a 503 on signin/init', async () => {
+    const err = await signInWith({ status: 503, body: 'Service Temporarily Unavailable', contentType: 'text/html' });
+    expect(err).toBeInstanceOf(PyiCloudFailedLoginException);
+    expect((err as Error).message).toMatch(/^Sign-in failed\./);
+    expect((err as Error).message).toContain('(503)');
+    expect((err as Error).message).not.toContain('Invalid email/password');
+  });
+
+  it('fails clearly when a 2xx signin/init reply is not the SRP payload (non-JSON body)', async () => {
+    const err = await signInWith({ status: 200, body: '<html>nope</html>', contentType: 'text/html' });
+    expect(err).toBeInstanceOf(PyiCloudFailedLoginException);
+    expect((err as Error).message).toContain('Unexpected signin/init response (HTTP 200, text/html)');
+    expect((err as Error).message).not.toContain('Unsupported SRP protocol');
+  });
+
+  it('fails clearly when a JSON signin/init reply lacks salt/b/protocol', async () => {
+    const err = await signInWith({ status: 200, body: { authType: 'hsa2' } });
+    expect((err as Error).message).toContain('Unexpected signin/init response (HTTP 200, application/json');
+    expect((err as Error).message).toContain('missing SRP salt/b/protocol');
   });
 });

@@ -489,6 +489,91 @@ describe('error normalization — reason/code key priority', () => {
     );
   });
 
+  it('raises idmsa serviceErrors on a 4xx JSON reply (e.g. a locked account on signin/complete)', async () => {
+    const { http } = await service();
+    nock(BASE)
+      .post('/e')
+      .reply(
+        403,
+        {
+          serviceErrors: [
+            {
+              code: '-20209',
+              message: 'This Apple Account has been locked for security reasons.',
+              suppressDismissal: false,
+            },
+          ],
+        },
+        { 'Content-Type': 'application/json' },
+      );
+
+    await expect(http.request('POST', `${BASE}/e`)).rejects.toMatchObject({
+      reason: 'This Apple Account has been locked for security reasons.',
+      code: -20209,
+    });
+  });
+
+  it('reads snake_case service_errors and turns numeric-string codes into numbers', async () => {
+    const { http } = await service();
+    nock(BASE)
+      .post('/e')
+      .reply(
+        400,
+        { service_errors: [{ code: '-21669', message: 'Incorrect verification code.' }], hasError: true },
+        { 'Content-Type': 'application/json' },
+      );
+
+    await expect(http.request('POST', `${BASE}/e`)).rejects.toMatchObject({
+      reason: 'Incorrect verification code.',
+      code: -21669,
+    });
+  });
+
+  it('keeps non-numeric serviceErrors codes as strings and skips entries without a message', async () => {
+    const { http } = await service();
+    nock(BASE)
+      .post('/e')
+      .reply(
+        400,
+        { serviceErrors: [{ code: 'x' }, { code: 'NOT_NUMERIC', title: 'Some title' }] },
+        { 'Content-Type': 'application/json' },
+      );
+
+    await expect(http.request('POST', `${BASE}/e`)).rejects.toMatchObject({
+      reason: 'Some title',
+      code: 'NOT_NUMERIC',
+    });
+  });
+
+  it('prefers errorMessage/errorCode over serviceErrors', async () => {
+    const { http } = await service();
+    nock(BASE)
+      .get('/e')
+      .reply(
+        200,
+        { errorMessage: 'm', errorCode: 'EC', serviceErrors: [{ code: '-1', message: 'svc' }] },
+        { 'Content-Type': 'application/json' },
+      );
+
+    await expect(http.request('GET', `${BASE}/e`)).rejects.toMatchObject({
+      reason: 'm',
+      code: 'EC',
+    });
+  });
+
+  it('still passes through the 409 hsa2 reply (2FA required) and an empty serviceErrors list', async () => {
+    const { http } = await service();
+    nock(BASE)
+      .post('/e')
+      .reply(409, { authType: 'hsa2' }, { 'Content-Type': 'application/json' });
+    nock(BASE)
+      .get('/ok')
+      .reply(200, { serviceErrors: [] }, { 'Content-Type': 'application/json' });
+
+    expect((await http.request('POST', `${BASE}/e`)).status).toBe(409);
+    expect((await http.request('GET', `${BASE}/ok`)).data).toEqual({ serviceErrors: [] });
+  });
+
   it('returns the response (no throw) when a JSON 200 carries no error keys', async () => {
     const { http } = await service();
     nock(BASE)
