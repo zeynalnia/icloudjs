@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Sign-in errors Apple returns as `serviceErrors` / `service_errors`
+  (`[{ code, message }]`, typically on a 4xx reply) are now raised. Before, a
+  `403` on `signin/complete` for a locked account (`-20209`) was ignored, and
+  the sign-in carried on with the old session token as if it had succeeded.
+  Numeric-string codes become numbers, so Apple's real wrong-2FA-code reply
+  (`400`, `"-21669"`) now makes `validate2faCode` return `false`.
+- `PyiCloudFailedLoginException` messages name the actual failure: a locked
+  account says so (with the iForgot link), `-20101` keeps
+  `Invalid email/password combination.`, and anything else, such as a `503`,
+  reads `Sign-in failed.` followed by Apple's reason, instead of blaming the
+  password.
+- A `2xx` `signin/init` reply that isn't the SRP payload now fails with
+  `Unexpected signin/init response (HTTP <status>, <content-type>)` instead of
+  `Unsupported SRP protocol: undefined`.
+
 ## [2.1.1] - 2026-12-20
 
 ### Fixed
