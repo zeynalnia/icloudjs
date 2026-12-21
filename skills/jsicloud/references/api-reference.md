@@ -82,7 +82,11 @@ interface AuthenticateOptions { forceRefresh?: boolean; service?: string; }
 ```
 Flow: (1) if `session_token` present and not `forceRefresh`, try `validate`;
 (2) else one-factor service login when supported; (3) else full OAuth
-`signin → accountLogin`. Bad credentials → `PyiCloudFailedLoginException`.
+`signin → accountLogin`. Any sign-in failure → `PyiCloudFailedLoginException`;
+its message names the cause (`Invalid email/password combination.` only for
+Apple's `-20101`; `Apple Account is locked…` for `-20209`; otherwise
+`Sign-in failed.`) followed by Apple's reason/code, and `apiError` holds the
+underlying `PyiCloudAPIResponseException`.
 
 ### 2FA / 2SA
 ```ts

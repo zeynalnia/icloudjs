@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Sign-in errors Apple returns as `serviceErrors` / `service_errors`
+  (`[{ code, message }]`, typically on a 4xx reply) are now raised. Before, a
+  `403` on `signin/complete` for a locked account (`-20209`) was ignored, and
+  the sign-in carried on with the old session token as if it had succeeded.
+  Numeric-string codes become numbers, so Apple's real wrong-2FA-code reply
+  (`400`, `"-21669"`) now makes `validate2faCode` return `false`.
+- `PyiCloudFailedLoginException` messages name the actual failure: a locked
+  account says so (with the iForgot link), `-20101` keeps
+  `Invalid email/password combination.`, and anything else, such as a `503`,
+  reads `Sign-in failed.` followed by Apple's reason, instead of blaming the
+  password.
+- A `2xx` `signin/init` reply that isn't the SRP payload now fails with
+  `Unexpected signin/init response (HTTP <status>, <content-type>)` instead of
+  `Unsupported SRP protocol: undefined`.
+
+## [2.1.1] - 2026-12-20
+
+### Fixed
+
+- Sign-in sends the `X-Apple-Frame-Id` header (same value as
+  `X-Apple-OAuth-State`) on the idmsa auth requests. Since 2026-12-11 Apple
+  answers `signin/init` with `503 Service Temporarily Unavailable` without it,
+  which surfaced as `PyiCloudFailedLoginException: Invalid email/password
+  combination`, so no fresh sign-in or 2FA code request could succeed.
+
 ## [2.1.0] - 2026-06-04
 
 ### Changed
@@ -78,7 +105,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Find My iPhone command-line tool and npm publishing via GitHub OIDC Trusted
   Publishing.
 
-[Unreleased]: https://github.com/zeynalnia/icloudjs/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/zeynalnia/icloudjs/compare/v2.1.1...HEAD
+[2.1.1]: https://github.com/zeynalnia/icloudjs/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/zeynalnia/icloudjs/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/zeynalnia/icloudjs/compare/v1.1.0...v2.0.0
 [1.1.0]: https://github.com/zeynalnia/icloudjs/compare/v1.0.0...v1.1.0
