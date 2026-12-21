@@ -102,6 +102,13 @@ All eight iCloud services are ported, reachable from a single authenticated
   Windows). On Linux CI/headless boxes you may need `libsecret-1-dev` and a
   D-Bus session, or you can always pass `password` explicitly to avoid the
   keyring entirely.
+  keytar is loaded **only when the keychain is used** (no `password` passed, or
+  encryption on without an `encryptionKeyFile`), so a missing/unbuilt binding
+  does not break `import 'jsicloud'`. **npm >= 12 blocks dependency install
+  scripts by default**, which leaves keytar unbuilt: if you rely on the
+  keychain, run `npm install-scripts approve keytar` in your project and
+  reinstall. Otherwise keychain calls fail with `The OS keychain is
+  unavailable: …`.
 - Peer-style runtime deps: `@nestjs/common` / `@nestjs/core` `^11.0.0`.
 
 ---

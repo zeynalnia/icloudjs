@@ -12,9 +12,9 @@
 import { Injectable } from '@nestjs/common';
 import * as crypto from 'crypto';
 import * as fs from 'fs/promises';
-import * as keytar from 'keytar';
 
 import { SESSION_KEY_KEYRING_SERVICE } from '../constants';
+import { loadKeytar } from './keytar-loader';
 
 /** AES-256 key size in bytes. */
 export const KEY_BYTES = 32;
@@ -34,7 +34,7 @@ export class SessionKeyService {
    *         keychain entry is corrupt and would silently break encryption).
    */
   async getKeyFromKeychain(account: string): Promise<Buffer | null> {
-    const value = await keytar.getPassword(SESSION_KEY_KEYRING_SERVICE, account);
+    const value = await loadKeytar().getPassword(SESSION_KEY_KEYRING_SERVICE, account);
     if (value === null || value === undefined) {
       return null;
     }
@@ -51,11 +51,7 @@ export class SessionKeyService {
 
   /** Store (or overwrite) the base64-encoded key for `account` in the keychain. */
   async storeKeyInKeychain(account: string, key: Buffer): Promise<void> {
-    await keytar.setPassword(
-      SESSION_KEY_KEYRING_SERVICE,
-      account,
-      key.toString('base64'),
-    );
+    await loadKeytar().setPassword(SESSION_KEY_KEYRING_SERVICE, account, key.toString('base64'));
   }
 
   /** Return true when a stored key exists in the keychain for `account`. */

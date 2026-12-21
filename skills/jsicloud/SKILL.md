@@ -43,6 +43,9 @@ npm i jsicloud
   keychain is unavailable (typical for **cron/headless**), **pass `password`
   explicitly** AND **set `encryptionKeyFile`** (a base64 key file) — or disable
   encryption with `encrypt: false` — so keytar is never touched.
+  keytar is loaded lazily, on the first keychain call, so it never breaks the
+  import itself. Under npm >= 12 (dependency install scripts blocked by default)
+  approve it with `npm install-scripts approve keytar` if the keychain is used.
 - If you import the NestJS module, ensure `import 'reflect-metadata';` runs once
   at process start (Nest apps already do this).
 

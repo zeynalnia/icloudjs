@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `keytar` is loaded lazily, on the first OS-keychain call, instead of when
+  jsicloud is imported. A keytar whose native binary was never built (npm >= 12
+  blocks dependency install scripts unless approved) or that cannot load
+  (e.g. no libsecret on Linux) no longer crashes `require('jsicloud')`. Callers
+  that pass `password` and an `encryptionKeyFile` never load it. Keychain calls
+  that do need it fail with a `PyiCloudException` explaining the fix.
+
+### Security
+
+- Upgraded `uuid` 9 → 11.1.1 (uuid ≤ 10 is deprecated; fixes
+  [GHSA-w5hq-g745-h8pq](https://github.com/advisories/GHSA-w5hq-g745-h8pq)).
+  jsicloud only calls `v1()`/`v4()` without a buffer, so the advisory was not
+  reachable, but scanners flagged it.
+
 ### Fixed
 
 - Sign-in errors Apple returns as `serviceErrors` / `service_errors`

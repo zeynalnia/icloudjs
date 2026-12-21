@@ -11,9 +11,9 @@
 import { Injectable } from '@nestjs/common';
 import * as readline from 'readline/promises';
 import { Writable } from 'stream';
-import * as keytar from 'keytar';
 
 import { KEYRING_SERVICE } from '../constants';
+import { loadKeytar } from './keytar-loader';
 import { PyiCloudNoStoredPasswordAvailableException } from '../exceptions/icloud.exceptions';
 
 /**
@@ -77,7 +77,7 @@ export class SecretsService {
    *         `null` (no entry).
    */
   async getPasswordFromKeyring(username: string): Promise<string> {
-    const result = await keytar.getPassword(KEYRING_SERVICE, username);
+    const result = await loadKeytar().getPassword(KEYRING_SERVICE, username);
     if (result === null || result === undefined) {
       throw new PyiCloudNoStoredPasswordAvailableException(
         `No pyicloud password for ${username} could be found in the system ` +
@@ -90,12 +90,12 @@ export class SecretsService {
 
   /** Store (or overwrite) the password for `username` in the keyring. */
   async storePasswordInKeyring(username: string, password: string): Promise<void> {
-    await keytar.setPassword(KEYRING_SERVICE, username, password);
+    await loadKeytar().setPassword(KEYRING_SERVICE, username, password);
   }
 
   /** Delete the stored password for `username` from the keyring. */
   async deletePasswordInKeyring(username: string): Promise<void> {
-    await keytar.deletePassword(KEYRING_SERVICE, username);
+    await loadKeytar().deletePassword(KEYRING_SERVICE, username);
   }
 
   /**
