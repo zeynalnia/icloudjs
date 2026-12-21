@@ -1,7 +1,7 @@
 /**
  * Tests for SessionKeyService (session-encryption key management).
  *
- * keytar is mocked via `jest.mock('keytar')` so no OS keychain is touched; the
+ * the keychain module (`src/secrets/keychain`) is mocked so no OS keychain is touched; the
  * key-file paths use a real temp directory (no network).
  *
  * Covers:
@@ -17,14 +17,18 @@ import * as os from 'os';
 import * as path from 'path';
 import { randomBytes } from 'crypto';
 
-import * as keytar from 'keytar';
 
 import { SessionKeyService } from '../src/secrets/session-key.service';
 import { SESSION_KEY_KEYRING_SERVICE } from '../src/constants';
 
-jest.mock('keytar');
+const mockKeychain = {
+  getPassword: jest.fn(),
+  setPassword: jest.fn(),
+  deletePassword: jest.fn(),
+};
+jest.mock('../src/secrets/keychain', () => ({ loadKeychain: () => mockKeychain }));
 
-const mockedKeytar = keytar as jest.Mocked<typeof keytar>;
+const mockedKeychain = mockKeychain;
 
 const ACCOUNT = 'quentintarantino@hotmail.fr';
 
@@ -63,24 +67,24 @@ describe('SessionKeyService', () => {
   describe('getKeyFromKeychain', () => {
     it('returns the decoded key for the correct service/account', async () => {
       const key = randomBytes(32);
-      mockedKeytar.getPassword.mockResolvedValue(key.toString('base64'));
+      mockedKeychain.getPassword.mockResolvedValue(key.toString('base64'));
 
       const result = await service.getKeyFromKeychain(ACCOUNT);
       expect(result).not.toBeNull();
       expect((result as Buffer).equals(key)).toBe(true);
-      expect(mockedKeytar.getPassword).toHaveBeenCalledWith(
+      expect(mockedKeychain.getPassword).toHaveBeenCalledWith(
         SESSION_KEY_KEYRING_SERVICE,
         ACCOUNT,
       );
     });
 
     it('returns null when no entry exists', async () => {
-      mockedKeytar.getPassword.mockResolvedValue(null);
+      mockedKeychain.getPassword.mockResolvedValue(null);
       await expect(service.getKeyFromKeychain(ACCOUNT)).resolves.toBeNull();
     });
 
     it('throws when the stored key decodes to a non-32-byte buffer', async () => {
-      mockedKeytar.getPassword.mockResolvedValue(
+      mockedKeychain.getPassword.mockResolvedValue(
         randomBytes(16).toString('base64'),
       );
       await expect(service.getKeyFromKeychain(ACCOUNT)).rejects.toThrow();
@@ -89,24 +93,24 @@ describe('SessionKeyService', () => {
 
   describe('keyExistsInKeychain', () => {
     it('is true when a key is stored, false otherwise', async () => {
-      mockedKeytar.getPassword.mockResolvedValueOnce(
+      mockedKeychain.getPassword.mockResolvedValueOnce(
         randomBytes(32).toString('base64'),
       );
       await expect(service.keyExistsInKeychain(ACCOUNT)).resolves.toBe(true);
 
-      mockedKeytar.getPassword.mockResolvedValueOnce(null);
+      mockedKeychain.getPassword.mockResolvedValueOnce(null);
       await expect(service.keyExistsInKeychain(ACCOUNT)).resolves.toBe(false);
     });
   });
 
   describe('storeKeyInKeychain', () => {
     it('stores the base64-encoded key under the correct service/account', async () => {
-      mockedKeytar.setPassword.mockResolvedValue();
+      mockedKeychain.setPassword.mockResolvedValue();
       const key = randomBytes(32);
 
       await service.storeKeyInKeychain(ACCOUNT, key);
 
-      expect(mockedKeytar.setPassword).toHaveBeenCalledWith(
+      expect(mockedKeychain.setPassword).toHaveBeenCalledWith(
         SESSION_KEY_KEYRING_SERVICE,
         ACCOUNT,
         key.toString('base64'),
@@ -121,13 +125,13 @@ describe('SessionKeyService', () => {
         encrypt: false,
       });
       expect(result).toBeNull();
-      expect(mockedKeytar.getPassword).not.toHaveBeenCalled();
-      expect(mockedKeytar.setPassword).not.toHaveBeenCalled();
+      expect(mockedKeychain.getPassword).not.toHaveBeenCalled();
+      expect(mockedKeychain.setPassword).not.toHaveBeenCalled();
     });
 
     it('reuses an existing keychain key without storing a new one', async () => {
       const existing = randomBytes(32);
-      mockedKeytar.getPassword.mockResolvedValue(existing.toString('base64'));
+      mockedKeychain.getPassword.mockResolvedValue(existing.toString('base64'));
 
       const result = await service.resolveKey({
         accountName: ACCOUNT,
@@ -135,12 +139,12 @@ describe('SessionKeyService', () => {
       });
 
       expect((result as Buffer).equals(existing)).toBe(true);
-      expect(mockedKeytar.setPassword).not.toHaveBeenCalled();
+      expect(mockedKeychain.setPassword).not.toHaveBeenCalled();
     });
 
     it('auto-creates and stores a key when none exists in the keychain', async () => {
-      mockedKeytar.getPassword.mockResolvedValue(null);
-      mockedKeytar.setPassword.mockResolvedValue();
+      mockedKeychain.getPassword.mockResolvedValue(null);
+      mockedKeychain.setPassword.mockResolvedValue();
 
       const result = await service.resolveKey({
         accountName: ACCOUNT,
@@ -148,9 +152,9 @@ describe('SessionKeyService', () => {
       });
 
       expect(result).toHaveLength(32);
-      expect(mockedKeytar.setPassword).toHaveBeenCalledTimes(1);
+      expect(mockedKeychain.setPassword).toHaveBeenCalledTimes(1);
       // The stored value is the base64 of the returned key.
-      const [, account, stored] = mockedKeytar.setPassword.mock.calls[0];
+      const [, account, stored] = mockedKeychain.setPassword.mock.calls[0];
       expect(account).toBe(ACCOUNT);
       expect((result as Buffer).equals(Buffer.from(stored, 'base64'))).toBe(true);
     });
@@ -168,8 +172,8 @@ describe('SessionKeyService', () => {
       });
 
       expect((result as Buffer).equals(key)).toBe(true);
-      expect(mockedKeytar.getPassword).not.toHaveBeenCalled();
-      expect(mockedKeytar.setPassword).not.toHaveBeenCalled();
+      expect(mockedKeychain.getPassword).not.toHaveBeenCalled();
+      expect(mockedKeychain.setPassword).not.toHaveBeenCalled();
     });
 
     it('throws when the key file decodes to the wrong length', async () => {

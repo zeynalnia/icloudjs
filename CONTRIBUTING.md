@@ -42,8 +42,9 @@ npm run lint      # ESLint (runs with --max-warnings 0)
 npm run format    # Prettier (write)
 ```
 
-Requirements: **Node >= 18**. `keytar` is a native module; on headless Linux
-install `libsecret` (`apt-get install libsecret-1-dev gnome-keyring`).
+Requirements: **Node >= 22**. The OS keychain binding (`@napi-rs/keyring`)
+ships prebuilt, so there is nothing to compile and no system library to install.
+Tests never use the real keychain.
 
 ## Before you open a PR
 
@@ -51,9 +52,9 @@ Your PR must pass all of these locally (CI enforces them too):
 
 - [ ] `npm run build` succeeds (no type errors).
 - [ ] `npm test` — all tests pass, and new code has tests. HTTP is mocked with
-      `nock` (`nock.disableNetConnect()` is on); the OS keychain is mocked with
-      `jest.mock('keytar')`. **Tests must never hit the real network or
-      keychain.**
+      `nock` (`nock.disableNetConnect()` is on); the OS keychain is mocked
+      (see `test/helpers/mock-keyring.ts`, or mock `src/secrets/keychain`).
+      **Tests must never hit the real network or keychain.**
 - [ ] `npm run lint` is clean (zero warnings).
 - [ ] Docs updated (see Ground rules).
 - [ ] `CHANGELOG.md` `[Unreleased]` updated.

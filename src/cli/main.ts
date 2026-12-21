@@ -75,6 +75,8 @@ async function main(argv: string[]): Promise<void> {
       ),
     secrets,
     sessionKey,
+    encryptedSessionFiles: (username: string) =>
+      IcloudAuthService.encryptedSessionFiles(username),
     stdin: prompt,
     confirm,
     exit: (code: number): never => process.exit(code),

@@ -34,25 +34,36 @@ npm i jsicloud
 
 - Node **>= 22** (the package targets `node >=22`).
 - Peer/runtime deps it pulls in: `@nestjs/common`, `@nestjs/core`,
-  `reflect-metadata`, `rxjs`, `axios`, `tough-cookie`, `keytar`, `uuid`.
-- **`keytar` is a NATIVE module** (OS keychain bindings). It needs build tools
-  (`python3`, a C++ toolchain) and, on headless Linux, `libsecret`
-  (`apt-get install libsecret-1-dev gnome-keyring`). The keychain is read for
-  two things: the account `password` (when omitted) and the at-rest
-  **session-encryption key** (when `encrypt` is on, the default). If the OS
-  keychain is unavailable (typical for **cron/headless**), **pass `password`
-  explicitly** AND **set `encryptionKeyFile`** (a base64 key file) — or disable
-  encryption with `encrypt: false` — so keytar is never touched.
-  keytar is loaded lazily, on the first keychain call, so it never breaks the
-  import itself. Under npm >= 12 (dependency install scripts blocked by default)
-  approve it with `npm install-scripts approve keytar` if the keychain is used.
-  A keychain that cannot be used — keytar fails to load, or it loads but the
-  secret store rejects the call (no Secret Service on D-Bus) — raises
-  `PyiCloudKeychainUnavailableException` (original error in `cause`); an empty
-  keychain is still `PyiCloudNoStoredPasswordAvailableException`. The CLI
-  equivalent is `--password` plus `--encryption-key-file <path>` or
-  `--no-encrypt`; a default (encrypted) CLI run without a key file exits `2`
-  naming those flags.
+  `reflect-metadata`, `rxjs`, `axios`, `tough-cookie`, `@napi-rs/keyring`,
+  `uuid`.
+- **`@napi-rs/keyring` provides the OS keychain** (Keychain on macOS,
+  Credential Manager on Windows, Secret Service on Linux). It ships prebuilt
+  native binaries as per-platform optional dependencies and has no install
+  script: nothing to compile, no `install-scripts` approval under npm >= 12, no
+  system libsecret. On Linux it needs a running Secret Service (GNOME Keyring,
+  KWallet, …) on a D-Bus session bus, and jsicloud never falls back to the
+  volatile kernel keyring. The keychain is read for two things: the account
+  `password` (when omitted) and the at-rest **session-encryption key** (when
+  `encrypt` is on, the default). If the OS keychain is unavailable (typical for
+  **cron/headless**), **pass `password` explicitly** AND **set
+  `encryptionKeyFile`** (a base64 key file) — or disable encryption with
+  `encrypt: false` — so the keychain is never touched. Passing only `password`
+  is not enough while encryption is on.
+  The binding is loaded lazily, on the first keychain call, so it never breaks
+  the import itself. A keychain that cannot be used — the binding fails to load
+  (no prebuilt for the platform, or optional dependencies omitted), or the
+  secret store cannot be reached — raises `PyiCloudKeychainUnavailableException`
+  (original error in `cause`); an empty keychain is still
+  `PyiCloudNoStoredPasswordAvailableException`. The CLI equivalent is
+  `--password` plus `--encryption-key-file <path>` or `--no-encrypt`; a default
+  (encrypted) CLI run without a key file exits `2` naming those flags.
+- **Upgrading from 2.x on Linux:** 3.x cannot read the keychain entries 2.x
+  (keytar) saved. Store the password again; an encrypted session left by 2.x
+  raises `PyiCloudSessionKeyMissingException` (CLI: exit `2`) until you pass the
+  old key with `encryptionKeyFile` or delete the listed files and sign in again
+  (with 2FA). macOS and Windows entries carry over (Windows: keytar's
+  `<service>/<Apple ID>` target and UTF-8 credential blob; derived from both
+  libraries' source, not verified on a Windows machine).
 - If you import the NestJS module, ensure `import 'reflect-metadata';` runs once
   at process start (Nest apps already do this).
 
@@ -257,8 +268,9 @@ Catch these (all extend `PyiCloudException`, exported from the barrel):
 | `PyiCloudServiceNotActivatedException` | Webservice not provisioned (`getWebserviceUrl` miss) **or** Photos library not finished indexing | The service/library isn't ready; retry later or skip it. (Subclass of `PyiCloudAPIResponseException`.) |
 | `PyiCloudNoDevicesException` | Find My iPhone has no devices, or `fmip.get(...)` missed | Account has no devices / bad id. |
 | `PyiCloudNoStoredPasswordAvailableException` | No `password` given and keyring has no entry (non-interactive) | Pass `password` or store one in the keyring. |
-| `PyiCloudKeychainUnavailableException` | The OS keychain is unusable: keytar failed to load, or the secret store rejected the call (e.g. no Secret Service on headless Linux). `.cause` holds the underlying error | Pass `password` and `encryptionKeyFile` (or `encrypt: false`); or install keytar / start a secret store. |
+| `PyiCloudKeychainUnavailableException` | The OS keychain is unusable: `@napi-rs/keyring` failed to load (no prebuilt binary for the platform, or optional dependencies omitted), or the secret store could not be reached (e.g. no Secret Service on headless Linux). `.cause` holds the underlying error | Pass `password` and `encryptionKeyFile` (or `encrypt: false`); or install with optional dependencies / start a Secret Service. |
 | `PyiCloudSessionDecryptionException` | A persisted session/cookie file could not be decrypted (wrong key or corrupted) | Provide the correct `encryptionKeyFile`, or delete the `cookieDir` files to start fresh. |
+| `PyiCloudSessionKeyMissingException` | Subclass of the above: the session files are encrypted but the keychain has no key for the account (typical after upgrading 2.x → 3.x on Linux). Thrown before any new key is created; `.files` lists the paths | Pass the original key as `encryptionKeyFile`, or delete `.files` and sign in again (2FA). |
 | `PyiCloudAPIResponseException` | Generic iCloud API error | Has `.reason: string` and `.code?: string \| number`. |
 
 ```ts

@@ -10,7 +10,9 @@
  *   ├── PyiCloud2SARequiredException
  *   ├── PyiCloudNoStoredPasswordAvailableException
  *   ├── PyiCloudKeychainUnavailableException           (jsicloud-only: OS keychain unusable)
- *   └── PyiCloudNoDevicesException
+ *   ├── PyiCloudNoDevicesException
+ *   └── PyiCloudSessionDecryptionException             (jsicloud-only: encrypted session unreadable)
+ *       └── PyiCloudSessionKeyMissingException         (jsicloud-only: its key is not in the keychain)
  *
  * Every subclass sets `this.name` and calls `Object.setPrototypeOf(this, X.prototype)`
  * so that `instanceof` works correctly across the prototype chain even when the
@@ -119,17 +121,17 @@ export class PyiCloudNoStoredPasswordAvailableException extends PyiCloudExceptio
 }
 
 /**
- * The OS keychain cannot be used: the native `keytar` module failed to load
- * (binary never built, or the platform secret store such as libsecret is
- * missing), or it loaded but the secret store rejected the call (e.g. no
- * Secret Service on a headless Linux box). Distinct from
+ * The OS keychain cannot be used: the native `@napi-rs/keyring` module failed
+ * to load (no prebuilt binary for the platform, or its optional platform
+ * package was not installed), or it loaded but the secret store rejected the
+ * call (e.g. no Secret Service on a headless Linux box). Distinct from
  * {@link PyiCloudNoStoredPasswordAvailableException}: the keychain is not
  * merely empty, it is unreachable, so callers that can do without it (e.g.
  * prompt for the password instead) should fall back. `cause` holds the
  * underlying error.
  */
 export class PyiCloudKeychainUnavailableException extends PyiCloudException {
-  /** The underlying `require('keytar')` or keytar call error. */
+  /** The underlying `require("@napi-rs/keyring")` or keychain call error. */
   readonly cause?: unknown;
 
   constructor(message?: string, options?: { cause?: unknown }) {
@@ -167,5 +169,38 @@ export class PyiCloudSessionDecryptionException extends PyiCloudException {
     super(message);
     this.name = 'PyiCloudSessionDecryptionException';
     Object.setPrototypeOf(this, PyiCloudSessionDecryptionException.prototype);
+  }
+}
+
+/**
+ * The persisted session (`.session` / `.cookies.json`) is encrypted, but the
+ * OS keychain holds no session-encryption key for the account, so it cannot be
+ * read. Raised BEFORE a new key is generated, so the keychain is left as it
+ * was and the files are neither overwritten nor deleted.
+ *
+ * This happens, for example, after upgrading jsicloud 2.x to 3.x on Linux
+ * (3.x cannot see the keychain entries 2.x saved, see the CHANGELOG) or when
+ * the key was deleted from the keychain. Recover by passing the original key
+ * with `encryptionKeyFile` / `--encryption-key-file`, or by deleting
+ * {@link files} and signing in again.
+ */
+export class PyiCloudSessionKeyMissingException extends PyiCloudSessionDecryptionException {
+  /** Absolute paths of the encrypted session files that cannot be read. */
+  readonly files: string[];
+
+  constructor(accountName: string, files: string[]) {
+    super(
+      `The saved session for ${accountName} is encrypted, but the OS keychain ` +
+        'has no session-encryption key for it, so it cannot be read ' +
+        `(${files.join(', ')}). This happens, for example, after upgrading to ` +
+        'jsicloud 3 on Linux (which cannot see keychain entries saved by 2.x) ' +
+        'or when the key was deleted from the keychain. ' +
+        'Either pass the original key (`encryptionKeyFile` / ' +
+        '`--encryption-key-file <path>`), or delete those files and sign in ' +
+        'again (two-factor authentication will be required).',
+    );
+    this.files = files;
+    this.name = 'PyiCloudSessionKeyMissingException';
+    Object.setPrototypeOf(this, PyiCloudSessionKeyMissingException.prototype);
   }
 }

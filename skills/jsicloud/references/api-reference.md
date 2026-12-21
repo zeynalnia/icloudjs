@@ -77,6 +77,7 @@ async authenticate(opts?: AuthenticateOptions): Promise<void>                   
 getAuthHeaders(overrides?: Record<string,string>): Record<string,string>            // [local]
 populateParams(): void                                                              // [local]
 getWebserviceUrl(key: string): string  // [local] throws PyiCloudServiceNotActivatedException if absent
+static async encryptedSessionFiles(accountName: string, cookieDir?: string): Promise<string[]>  // [I/O] encrypted .session/.cookies.json paths (headers only); cookieDir defaults to create()'s
 
 interface AuthenticateOptions { forceRefresh?: boolean; service?: string; }
 ```
@@ -403,8 +404,10 @@ PyiCloudException (extends Error)
 ├── PyiCloudFailedLoginException                 (SIBLING of API exc — NOT a child)
 ├── PyiCloud2SARequiredException
 ├── PyiCloudNoStoredPasswordAvailableException
+├── PyiCloudKeychainUnavailableException      (OS keychain unusable — binding not loadable or secret store unreachable)
 ├── PyiCloudNoDevicesException
 └── PyiCloudSessionDecryptionException        (session/cookie decrypt failed — wrong key or corrupt file)
+    └── PyiCloudSessionKeyMissingException    (encrypted session, but no key in the keychain — .files)
 ```
 ```ts
 class PyiCloudException extends Error { constructor(message?: string) }
@@ -418,8 +421,16 @@ class PyiCloudServiceNotActivatedException extends PyiCloudAPIResponseException 
 class PyiCloudFailedLoginException extends PyiCloudException { constructor(message?: string) }
 class PyiCloud2SARequiredException extends PyiCloudException { constructor(appleId: string) }
 class PyiCloudNoStoredPasswordAvailableException extends PyiCloudException { constructor(message?: string) }
+class PyiCloudKeychainUnavailableException extends PyiCloudException {
+  readonly cause?: unknown;                                             // the require() or keychain-call error
+  constructor(message?: string, options?: { cause?: unknown })
+}
 class PyiCloudNoDevicesException extends PyiCloudException { constructor(message?: string) }
 class PyiCloudSessionDecryptionException extends PyiCloudException { constructor(message?: string) }  // wrong key or corrupted .session/.cookies.json
+class PyiCloudSessionKeyMissingException extends PyiCloudSessionDecryptionException {
+  readonly files: string[];                                             // absolute paths of the unreadable encrypted files
+  constructor(accountName: string, files: string[])                     // thrown by create() BEFORE a new key is generated
+}
 ```
 All set `this.name` + `Object.setPrototypeOf`, so `instanceof` works after
 CommonJS transpile. Wrong 2FA/2SA codes do NOT throw (they return `false`).
@@ -435,7 +446,7 @@ function raiseError(code: string | number | undefined, reason: string, ctx: Rais
 
 ## Infrastructure (rarely needed directly)
 
-### `SecretsService` (keytar wrapper, `service='pyicloud://icloud-password'`)
+### `SecretsService` (OS keychain wrapper, `service='pyicloud://icloud-password'`)
 ```ts
 async getPassword(username: string, interactive?: boolean): Promise<string>  // interactive defaults to process.stdout.isTTY at call time
 async passwordExistsInKeyring(username: string): Promise<boolean>
@@ -476,6 +487,7 @@ readonly jar: CookieJar
 async saveSessionData(): Promise<void>   // → <name>.session
 async saveCookies(): Promise<void>       // → <name>.cookies.json
 async persistAll(): Promise<void>
+static async encryptedFiles(dir: string, sanitizedName: string): Promise<string[]>  // [I/O] existing encrypted <name>.session/.cookies.json; reads headers only, never modifies
 ```
 With a `cipher`, the `.session`/`.cookies.json` files are AES-256-GCM encrypted;
 without one they are plaintext. Legacy plaintext files are read transparently and
@@ -486,8 +498,8 @@ re-written encrypted on the next persist. Both files keep mode `0o600`.
 @Injectable()
 class SessionKeyService {
   generateKey(): Buffer                                                   // [local] crypto.randomBytes(32)
-  async getKeyFromKeychain(account: string): Promise<Buffer | null>       // [I/O] keytar; throws if decoded length !== 32
-  async storeKeyInKeychain(account: string, key: Buffer): Promise<void>   // [I/O] keytar (base64)
+  async getKeyFromKeychain(account: string): Promise<Buffer | null>       // [I/O] keychain; throws if decoded length !== 32
+  async storeKeyInKeychain(account: string, key: Buffer): Promise<void>   // [I/O] keychain (base64)
   async keyExistsInKeychain(account: string): Promise<boolean>           // [I/O]
   async readKeyFile(filePath: string): Promise<Buffer>                    // [I/O] base64, trimmed; throws if length !== 32
   async resolveKey(opts: { accountName: string; encrypt: boolean; encryptionKeyFile?: string }): Promise<Buffer | null>  // [I/O]

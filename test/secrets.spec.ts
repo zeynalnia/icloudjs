@@ -1,10 +1,9 @@
 /**
  * Tests for SecretsService (port of `pyicloud/utils.py`).
  *
- * keytar is mocked via `jest.mock('keytar')` so no OS keychain is touched.
+ * the keychain module (`src/secrets/keychain`) is mocked so no OS keychain is touched.
  */
 import { PassThrough, Writable } from 'stream';
-import * as keytar from 'keytar';
 
 import {
   SecretsService,
@@ -13,9 +12,14 @@ import {
 import { KEYRING_SERVICE } from '../src/constants';
 import { PyiCloudNoStoredPasswordAvailableException } from '../src/exceptions/icloud.exceptions';
 
-jest.mock('keytar');
+const mockKeychain = {
+  getPassword: jest.fn(),
+  setPassword: jest.fn(),
+  deletePassword: jest.fn(),
+};
+jest.mock('../src/secrets/keychain', () => ({ loadKeychain: () => mockKeychain }));
 
-const mockedKeytar = keytar as jest.Mocked<typeof keytar>;
+const mockedKeychain = mockKeychain;
 
 const USERNAME = 'quentintarantino@hotmail.fr';
 const PASSWORD = 'valid_password';
@@ -46,17 +50,17 @@ describe('SecretsService', () => {
 
   describe('getPasswordFromKeyring', () => {
     it('returns the stored password and queries the correct service/account', async () => {
-      mockedKeytar.getPassword.mockResolvedValue(PASSWORD);
+      mockedKeychain.getPassword.mockResolvedValue(PASSWORD);
 
       await expect(service.getPasswordFromKeyring(USERNAME)).resolves.toBe(PASSWORD);
-      expect(mockedKeytar.getPassword).toHaveBeenCalledWith(
+      expect(mockedKeychain.getPassword).toHaveBeenCalledWith(
         'pyicloud://icloud-password',
         USERNAME,
       );
     });
 
-    it('throws PyiCloudNoStoredPasswordAvailableException when keytar returns null', async () => {
-      mockedKeytar.getPassword.mockResolvedValue(null);
+    it('throws PyiCloudNoStoredPasswordAvailableException when the keychain returns null', async () => {
+      mockedKeychain.getPassword.mockResolvedValue(null);
 
       await expect(service.getPasswordFromKeyring(USERNAME)).rejects.toBeInstanceOf(
         PyiCloudNoStoredPasswordAvailableException,
@@ -66,23 +70,23 @@ describe('SecretsService', () => {
 
   describe('passwordExistsInKeyring', () => {
     it('returns true when a password is stored', async () => {
-      mockedKeytar.getPassword.mockResolvedValue(PASSWORD);
+      mockedKeychain.getPassword.mockResolvedValue(PASSWORD);
       await expect(service.passwordExistsInKeyring(USERNAME)).resolves.toBe(true);
     });
 
     it('returns false when no password is stored', async () => {
-      mockedKeytar.getPassword.mockResolvedValue(null);
+      mockedKeychain.getPassword.mockResolvedValue(null);
       await expect(service.passwordExistsInKeyring(USERNAME)).resolves.toBe(false);
     });
   });
 
   describe('storePasswordInKeyring', () => {
-    it('delegates to keytar.setPassword with the correct service/account', async () => {
-      mockedKeytar.setPassword.mockResolvedValue();
+    it('delegates to keychain.setPassword with the correct service/account', async () => {
+      mockedKeychain.setPassword.mockResolvedValue();
 
       await service.storePasswordInKeyring(USERNAME, PASSWORD);
 
-      expect(mockedKeytar.setPassword).toHaveBeenCalledWith(
+      expect(mockedKeychain.setPassword).toHaveBeenCalledWith(
         'pyicloud://icloud-password',
         USERNAME,
         PASSWORD,
@@ -91,12 +95,12 @@ describe('SecretsService', () => {
   });
 
   describe('deletePasswordInKeyring', () => {
-    it('delegates to keytar.deletePassword with the correct service/account', async () => {
-      mockedKeytar.deletePassword.mockResolvedValue(true);
+    it('delegates to keychain.deletePassword with the correct service/account', async () => {
+      mockedKeychain.deletePassword.mockResolvedValue(true);
 
       await service.deletePasswordInKeyring(USERNAME);
 
-      expect(mockedKeytar.deletePassword).toHaveBeenCalledWith(
+      expect(mockedKeychain.deletePassword).toHaveBeenCalledWith(
         'pyicloud://icloud-password',
         USERNAME,
       );
@@ -105,7 +109,7 @@ describe('SecretsService', () => {
 
   describe('getPassword', () => {
     it('returns the keyring password when one exists (no prompt)', async () => {
-      mockedKeytar.getPassword.mockResolvedValue(PASSWORD);
+      mockedKeychain.getPassword.mockResolvedValue(PASSWORD);
       const promptSpy = jest
         .spyOn(service as unknown as { promptForPassword: () => Promise<string> }, 'promptForPassword')
         .mockResolvedValue('should-not-be-used');
@@ -115,7 +119,7 @@ describe('SecretsService', () => {
     });
 
     it('re-throws NoStoredPassword when non-interactive and nothing stored', async () => {
-      mockedKeytar.getPassword.mockResolvedValue(null);
+      mockedKeychain.getPassword.mockResolvedValue(null);
 
       await expect(service.getPassword(USERNAME, false)).rejects.toBeInstanceOf(
         PyiCloudNoStoredPasswordAvailableException,
@@ -123,7 +127,7 @@ describe('SecretsService', () => {
     });
 
     it('prompts interactively when nothing stored and interactive=true', async () => {
-      mockedKeytar.getPassword.mockResolvedValue(null);
+      mockedKeychain.getPassword.mockResolvedValue(null);
       const promptSpy = jest
         .spyOn(service as unknown as { promptForPassword: () => Promise<string> }, 'promptForPassword')
         .mockResolvedValue('typed-password');
@@ -133,7 +137,7 @@ describe('SecretsService', () => {
     });
 
     it('evaluates process.stdout.isTTY at CALL TIME for the interactive default (FIX #5)', async () => {
-      mockedKeytar.getPassword.mockResolvedValue(null);
+      mockedKeychain.getPassword.mockResolvedValue(null);
       const promptSpy = jest
         .spyOn(service as unknown as { promptForPassword: () => Promise<string> }, 'promptForPassword')
         .mockResolvedValue('tty-typed');
@@ -150,7 +154,7 @@ describe('SecretsService', () => {
     });
 
     it('re-throws (no prompt) when isTTY is false at call time and nothing stored', async () => {
-      mockedKeytar.getPassword.mockResolvedValue(null);
+      mockedKeychain.getPassword.mockResolvedValue(null);
       const promptSpy = jest
         .spyOn(service as unknown as { promptForPassword: () => Promise<string> }, 'promptForPassword')
         .mockResolvedValue('should-not-be-used');

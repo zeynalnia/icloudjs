@@ -86,8 +86,8 @@ export const VIDEO_VERSION_LOOKUP: Record<string, string> = {
 
 /**
  * Keyring service name. EXACT string for cross-compatibility with the password
- * stored by the Python pyicloud keyring (`utils.KEYRING_SYSTEM`). keytar's
- * `service` argument must equal this.
+ * stored by the Python pyicloud keyring (`utils.KEYRING_SYSTEM`). The keychain
+ * entry's `service` must equal this.
  */
 export const KEYRING_SERVICE = 'pyicloud://icloud-password';
 

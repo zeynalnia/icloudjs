@@ -92,6 +92,27 @@ export class SessionStore {
   }
 
   /**
+   * Paths of the persisted files for `<dir>/<sanitizedName>` (`.session` and
+   * `.cookies.json`) that exist and are encrypted. Reads only each file's
+   * header; never decrypts and never modifies anything. Used to detect an
+   * encrypted session whose key is gone before a new key is generated.
+   */
+  static async encryptedFiles(dir: string, sanitizedName: string): Promise<string[]> {
+    const found: string[] = [];
+    for (const file of [`${sanitizedName}.session`, `${sanitizedName}.cookies.json`]) {
+      const filePath = path.join(dir, file);
+      let buf: Buffer;
+      try {
+        buf = await fs.readFile(filePath);
+      } catch {
+        continue; // missing or unreadable: nothing to protect
+      }
+      if (SessionCipher.looksEncrypted(buf)) found.push(filePath);
+    }
+    return found;
+  }
+
+  /**
    * Read a file as a Buffer and turn it into a UTF-8 string, decrypting when the
    * blob is encrypted and a `cipher` is present.
    *

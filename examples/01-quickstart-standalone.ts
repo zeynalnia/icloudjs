@@ -52,7 +52,7 @@ async function main(): Promise<void> {
     throw new Error('Set APPLE_ID (and optionally APPLE_PASSWORD) in the env.');
   }
 
-  // `SecretsService` is the keytar wrapper. `create()` needs one so it can
+  // `SecretsService` is the OS keychain wrapper. `create()` needs one so it can
   // resolve the password from the OS keyring when `password` is omitted. Here
   // we construct it directly (it is a plain @Injectable with a no-arg ctor).
   const secrets = new SecretsService();

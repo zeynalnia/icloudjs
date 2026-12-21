@@ -58,7 +58,7 @@ iCloud web endpoints, which can change or break at any time.
   responsible for ensuring your use complies with all applicable terms and laws.
   Only use it with **your own account** and credentials you are authorised to use.
 - **Security:** this library handles your Apple ID password and trusted-session
-  tokens. Credentials are read from the OS keyring (via `keytar`) and session
+  tokens. Credentials are read from the OS keyring (via `@napi-rs/keyring`) and session
   state is persisted to disk. Protect the cookie/session directory and your
   keyring. Passwords and tokens are scrubbed from debug logs, but **never** log,
   commit, or share session files. The `verify` option can disable TLS
@@ -96,23 +96,25 @@ All eight iCloud services are ported, reachable from a single authenticated
 ## Requirements
 
 - **Node.js >= 22** (declared in `engines`).
-- **[`keytar`](https://github.com/atom/node-keytar) `^7.9.0`** — a native module
-  used for OS keyring access. It compiles against your platform's secret store
-  (libsecret/GNOME Keyring on Linux, Keychain on macOS, Credential Vault on
-  Windows). On Linux CI/headless boxes you may need `libsecret-1-dev` and a
-  D-Bus session, or you can always pass `password` explicitly to avoid the
-  keyring entirely.
-  keytar is loaded **only when the keychain is used** (no `password` passed, or
-  encryption on without an `encryptionKeyFile`), so a missing/unbuilt binding
-  does not break `import 'jsicloud'`. **npm >= 12 blocks dependency install
-  scripts by default**, which leaves keytar unbuilt: if you rely on the
-  keychain, run `npm install-scripts approve keytar` in your project and
-  reinstall. Otherwise keychain calls fail with `The OS keychain is
-  unavailable: …` (`PyiCloudKeychainUnavailableException`); so do calls on a
-  keytar that loads but has no secret store to talk to (headless Linux without
-  a Secret Service). Without a keychain the CLI needs `--password` plus
-  `--encryption-key-file <path>` or `--no-encrypt`; a default (encrypted) run
-  without a key file stops with exit code 2 naming those flags.
+- **[`@napi-rs/keyring`](https://github.com/Brooooooklyn/keyring-node)
+  `^2.1.3`** — OS keychain access (Keychain on macOS, Credential Manager on
+  Windows, Secret Service on Linux). It has **no install script**: the native
+  binary comes prebuilt in a per-platform optional dependency (e.g.
+  `@napi-rs/keyring-linux-x64-gnu`), so nothing is compiled and npm >= 12 needs
+  no `install-scripts` approval. On Linux it needs a running **Secret Service**
+  (GNOME Keyring, KWallet, …) on a D-Bus session bus; no system libsecret is
+  needed. The binding is loaded **only when the keychain is used**: no
+  `password` passed, or encryption on (the default) without an
+  `encryptionKeyFile`. If it cannot load (no prebuilt binary for the platform,
+  or optional dependencies were omitted) or cannot reach a secret store,
+  keychain calls fail with `The OS keychain is unavailable: …`
+  (`PyiCloudKeychainUnavailableException`); `import 'jsicloud'` still works.
+  To run without a keychain, pass `password` **and** either `encryptionKeyFile`
+  or `encrypt: false` (CLI: `--password` plus `--encryption-key-file <path>` or
+  `--no-encrypt`). Passing only `password` is not enough while encryption is
+  on, because the session key then lives in the keychain; a default
+  (encrypted) CLI run without a key file stops with exit code 2 naming those
+  flags.
 - Peer-style runtime deps: `@nestjs/common` / `@nestjs/core` `^11.0.0`.
 
 ---
@@ -520,10 +522,11 @@ DI tokens (exported): `ICLOUD_OPTIONS` (the resolved options) and
 
 ## Session & secret storage
 
-**Password (keyring).** `SecretsService` wraps `keytar` with the service name
-`pyicloud://icloud-password` — the **same** service Python's `pyicloud` uses, so
-a password stored by either tool is readable by the other (with a Windows caveat —
-see [Platform support](#platform-support)). Key methods:
+**Password (keyring).** `SecretsService` wraps the OS keychain
+(`@napi-rs/keyring`) with the service name `pyicloud://icloud-password` — the
+**same** service name Python's `pyicloud` uses (see
+[Platform support](#platform-support) for what that does and does not share).
+Key methods:
 
 ```ts
 await secrets.passwordExistsInKeyring(username);    // boolean
@@ -538,37 +541,43 @@ time**, so the same code prompts on a terminal and stays silent in a service.
 
 ### Platform support
 
-The password store works on **Windows, macOS, and Linux** — `keytar` is a
-cross-platform native addon that talks to each OS's built-in credential vault:
+The keychain works on **Windows, macOS, and Linux** through
+`@napi-rs/keyring`, which talks to each OS's built-in credential store:
 
-| OS | Backend | Extra system packages |
-|----|---------|-----------------------|
-| **Windows** | Windows Credential Manager | None (prebuilt binary) |
-| **macOS** | Keychain | None (prebuilt binary) |
-| **Linux** | Secret Service / `libsecret` | `libsecret-1-dev` + an unlocked keyring (GNOME Keyring, KWallet, …) |
+| OS | Backend | Entry layout | Extra system requirements |
+|----|---------|--------------|---------------------------|
+| **macOS** | Keychain | generic password, service = service name, account = Apple ID | None |
+| **Windows** | Credential Manager | generic credential, target `<service>/<Apple ID>`, UTF-8 credential blob | None |
+| **Linux** | Secret Service (D-Bus) | item with attributes `service` + `username` | A running, unlocked Secret Service (GNOME Keyring, KWallet, …) on a D-Bus session bus |
 
-Two caveats worth knowing:
+Notes:
 
-- **Native module.** `keytar` ships prebuilt binaries for current Node LTS
-  releases (covering the supported Node 22–24 range), so `npm install` needs no
-  compiler on Windows or macOS. On a very new/unusual Node where no prebuilt
-  matches, it falls back to compiling from source (Windows then needs the
-  [windows-build-tools](https://github.com/nodejs/node-gyp#on-windows)
-  toolchain). `keytar` itself is archived/unmaintained, so pin Node to a version
-  with a published prebuilt if you want to avoid the compile path.
-- **Cross-tool (Python ↔ JS) sharing is only guaranteed on macOS/Linux.** Both
-  this library and Python `pyicloud` use the **same** service name
-  (`pyicloud://icloud-password`), so within jsicloud — and between jsicloud and
-  pyicloud on macOS/Linux — credentials round-trip cleanly. On **Windows**,
-  Python's `keyring` (WinVaultKeyring) and `keytar` both use Credential Manager
-  but format the underlying *target name* differently, so a password saved by
-  the Python tool may not be found by this library under the same username (and
-  vice versa). Storing **and** reading through jsicloud is always consistent on
-  every platform; it is only the Python↔JS hand-off on Windows that isn't.
+- **Prebuilt binaries, no install script.** Each supported platform's binary
+  is an optional dependency, so `npm install` never compiles anything. If you
+  install with `--omit=optional`, or on a platform without a prebuilt, the
+  binding cannot load and keychain calls raise
+  `PyiCloudKeychainUnavailableException`.
+- **Linux never falls back to an in-memory store.** jsicloud pins the Secret
+  Service store. Without one (headless box, no D-Bus session) keychain calls
+  fail with `PyiCloudKeychainUnavailableException` instead of silently using
+  the kernel keyring, whose entries are lost on reboot.
+- **Upgrading from jsicloud 2.x (keytar).** macOS and Windows use the same
+  entries as 2.x, so stored passwords and session keys carry over. (On Windows
+  this means keytar's target name and UTF-8 credential blob; that is derived
+  from both libraries' source and has not been verified on a Windows machine.)
+  On Linux the 2.x entries are not visible to 3.x: store the password again,
+  and sign in again (see the CHANGELOG's 3.0.0 migration notes).
+- **Sharing with Python `pyicloud`.** Both use the service name
+  `pyicloud://icloud-password`, but each keyring library lays out entries its
+  own way per platform, so a password saved by one tool is not guaranteed to be
+  found by the other. Storing **and** reading through jsicloud is always
+  consistent.
 
 If keyring access is unavailable or undesirable in your environment, skip it
-entirely: pass `password` in `IcloudModuleOptions` (or to `IcloudAuthService.create`)
-and never call the `*InKeyring` methods.
+entirely: pass `password` in `IcloudModuleOptions` (or to
+`IcloudAuthService.create`), pass `encryptionKeyFile` (or `encrypt: false`) so
+the session key does not need the keychain either, and never call the
+`*InKeyring` methods.
 
 **Session & cookies (disk).** A `SessionStore` persists state under `cookieDir`:
 
@@ -600,7 +609,7 @@ in priority order:
 
 1. **An explicit base64 key file** — `encryptionKeyFile` (or the CLI's
    `--encryption-key-file <path>`). Overrides the keychain.
-2. **The OS keychain** (via `keytar`, service `jsicloud://session-encryption-key`,
+2. **The OS keychain** (via `@napi-rs/keyring`, service `jsicloud://session-encryption-key`,
    keyed by `accountName`).
 3. **Auto-generated and stored** — when neither of the above yields a key, a fresh
    key is generated and saved to the OS keychain for next time.
@@ -636,6 +645,15 @@ If a `.session`/`.cookies.json` file was written with a different key (or is
 corrupted), reading it throws `PyiCloudSessionDecryptionException` — pass the
 correct key (`--encryption-key-file`) or delete the file to start fresh.
 
+If the files are encrypted but the keychain has **no** key for the account
+(for example after upgrading jsicloud 2.x → 3.x on Linux, or when the key was
+deleted from the keychain), `create()` throws
+`PyiCloudSessionKeyMissingException` (a `PyiCloudSessionDecryptionException`,
+with the file paths in `.files`) **before** generating a new key, so neither the
+keychain nor the files are changed. The CLI reports it and exits with code 2.
+Pass the original key with `encryptionKeyFile` / `--encryption-key-file`, or
+delete the listed files and sign in again.
+
 ---
 
 ## Error handling
@@ -652,6 +670,7 @@ PyiCloudException (extends Error)
 ├── PyiCloudKeychainUnavailableException     ← OS keychain unusable (.cause = underlying error)
 ├── PyiCloudNoDevicesException
 └── PyiCloudSessionDecryptionException     ← session/cookie decrypt failed (wrong key or corrupt)
+    └── PyiCloudSessionKeyMissingException ← encrypted session, but no key in the keychain (.files)
 ```
 
 Each subclass sets `this.name` and fixes its prototype, so `instanceof` works
@@ -768,9 +787,9 @@ recovers.
 ## Development
 
 ```bash
-npm install        # install deps (builds the keytar native module)
+npm install        # install deps (no native build: the keyring binary is prebuilt)
 npm run build      # tsc → dist/ (uses tsconfig.build.json)
-npm test           # Jest suite — 231 tests across 15 suites (runs in-band)
+npm test           # Jest suite (runs in-band)
 npm run test:cov   # tests with coverage report (./coverage)
 npm run test:watch # watch mode
 npm run lint       # eslint, zero warnings allowed

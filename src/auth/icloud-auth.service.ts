@@ -38,6 +38,7 @@ import {
   PyiCloudException,
   PyiCloudFailedLoginException,
   PyiCloudServiceNotActivatedException,
+  PyiCloudSessionKeyMissingException,
 } from '../exceptions/icloud.exceptions';
 import { AccountLoginData } from '../interfaces/login-response.interface';
 import { IcloudModuleOptions } from '../interfaces/options.interface';
@@ -153,12 +154,27 @@ export class IcloudAuthService implements IcloudAuthLike {
       (await secrets.getPasswordFromKeyring(options.accountName));
 
     // 3. Sanitise the account name to filename-safe word characters.
-    const sanitized = options.accountName.replace(/[^A-Za-z0-9_]/g, '');
+    const sanitized = IcloudAuthService.sanitizeAccountName(options.accountName);
 
     // 4. Cookie directory (default = platform-appropriate per-user state dir,
     //    mode 0o700). See defaultCookieDir() for the platform layout.
     const cookieDir = options.cookieDir ?? IcloudAuthService.defaultCookieDir();
     await fs.mkdir(cookieDir, { recursive: true, mode: 0o700 });
+
+    // 4b. An encrypted session whose key is not in the keychain cannot be
+    //     read. Stop with a clear error BEFORE resolveKey would generate and
+    //     store a new key (which would then fail as a bare decryption error,
+    //     on this run and every later one). Typical after a jsicloud 2.x → 3.x
+    //     upgrade on Linux, where 2.x keychain entries are invisible.
+    if (options.encrypt !== false && !options.encryptionKeyFile) {
+      const encrypted = await SessionStore.encryptedFiles(cookieDir, sanitized);
+      if (
+        encrypted.length > 0 &&
+        !(await sessionKey.keyExistsInKeychain(options.accountName))
+      ) {
+        throw new PyiCloudSessionKeyMissingException(options.accountName, encrypted);
+      }
+    }
 
     // 5. Resolve the at-rest encryption key (encryption is default-on; `null`
     //    means plaintext) and build the cipher. A `null` key yields no cipher,
@@ -209,6 +225,27 @@ export class IcloudAuthService implements IcloudAuthLike {
     svc.populateParams();
 
     return svc;
+  }
+
+  /** Reduce an account name to the filename-safe stem of its session files. */
+  private static sanitizeAccountName(accountName: string): string {
+    return accountName.replace(/[^A-Za-z0-9_]/g, '');
+  }
+
+  /**
+   * Paths of `accountName`'s persisted session files (in `cookieDir`, default
+   * the same directory {@link create} uses) that are encrypted. Reads only
+   * file headers. Lets a caller check, before it creates a session-encryption
+   * key, that no existing encrypted session would be orphaned by a new key.
+   */
+  static async encryptedSessionFiles(
+    accountName: string,
+    cookieDir: string = IcloudAuthService.defaultCookieDir(),
+  ): Promise<string[]> {
+    return SessionStore.encryptedFiles(
+      cookieDir,
+      IcloudAuthService.sanitizeAccountName(accountName),
+    );
   }
 
   /**

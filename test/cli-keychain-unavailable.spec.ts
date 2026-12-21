@@ -3,15 +3,23 @@
  * cli-keychain-unavailable.spec.ts — `runCli` when the OS keychain is unusable.
  *
  * Covers both ways the keychain goes missing:
- *  - keytar fails to load (native binding never built);
- *  - keytar loads but every call rejects (headless Linux, no Secret Service).
+ *  - `@napi-rs/keyring` fails to load (no prebuilt binary for the platform);
+ *  - it loads but opening an entry fails (headless Linux, no Secret Service);
+ *  - it loads but every call rejects (locked or refused store).
  *
- * Uses the REAL SecretsService and SessionKeyService over the broken keytar,
+ * Uses the REAL SecretsService and SessionKeyService over the broken binding,
  * so the CLI sees exactly what an end user sees. The CLI, the services and
  * the exception classes are required from one isolated module registry so
  * `instanceof` checks line up.
  */
 import type { CliApi, CliDeps } from '../src/cli/fmip-cli';
+import {
+  memoryBackend,
+  mockKeyring,
+  mockUnloadableKeyring,
+  NO_SECRET_SERVICE,
+  rejectingBackend,
+} from './helpers/mock-keyring';
 
 type Isolated = {
   runCli: typeof import('../src/cli/fmip-cli').runCli;
@@ -20,32 +28,17 @@ type Isolated = {
   PyiCloudFailedLoginException: typeof import('../src/exceptions/icloud.exceptions').PyiCloudFailedLoginException;
 };
 
-const NO_SECRET_SERVICE = 'The name org.freedesktop.secrets was not provided by any .service files';
-
-type Backend = Record<'getPassword' | 'setPassword' | 'deletePassword', jest.Mock>;
-
-const MODES: Array<[string, () => Backend | undefined]> = [
+const MODES: Array<[string, () => void]> = [
+  ['@napi-rs/keyring fails to load', () => void mockUnloadableKeyring()],
   [
-    'keytar fails to load',
-    () => {
-      jest.doMock('keytar', () => {
-        throw new Error("Cannot find module '../build/Release/keytar.node'");
-      });
-      return undefined;
-    },
+    'no Secret Service (opening an entry fails)',
+    () =>
+      void mockKeyring(
+        memoryBackend(),
+        Object.assign(new Error(NO_SECRET_SERVICE), { code: 'PlatformFailure' }),
+      ),
   ],
-  [
-    'keytar loads but the secret store rejects',
-    () => {
-      const backend: Backend = {
-        getPassword: jest.fn(() => Promise.reject(new Error(NO_SECRET_SERVICE))),
-        setPassword: jest.fn(() => Promise.reject(new Error(NO_SECRET_SERVICE))),
-        deletePassword: jest.fn(() => Promise.reject(new Error(NO_SECRET_SERVICE))),
-      };
-      jest.doMock('keytar', () => backend);
-      return backend;
-    },
-  ],
+  ['the secret store rejects every call', () => void mockKeyring(rejectingBackend())],
 ];
 
 function load(): Isolated {
@@ -64,7 +57,7 @@ function load(): Isolated {
 
 afterEach(() => {
   jest.resetModules();
-  jest.dontMock('keytar');
+  jest.dontMock('@napi-rs/keyring');
 });
 
 function makeApi(): CliApi {
@@ -106,9 +99,9 @@ function makeDeps(
   return { deps, err, exit, confirm, createService };
 }
 
-describe.each(MODES)('runCli — keychain unavailable (%s)', (_mode, breakKeytar) => {
+describe.each(MODES)('runCli — keychain unavailable (%s)', (_mode, breakKeychain) => {
   it('succeeds with --password --no-encrypt -n (the documented workaround)', async () => {
-    breakKeytar();
+    breakKeychain();
     const mods = load();
     const { deps, exit, err } = makeDeps(mods, { interactive: true });
 
@@ -119,7 +112,7 @@ describe.each(MODES)('runCli — keychain unavailable (%s)', (_mode, breakKeytar
   });
 
   it('succeeds interactively with --password and does not offer to save', async () => {
-    breakKeytar();
+    breakKeychain();
     const mods = load();
     const { deps, exit, confirm } = makeDeps(mods, { interactive: true });
 
@@ -130,7 +123,7 @@ describe.each(MODES)('runCli — keychain unavailable (%s)', (_mode, breakKeytar
   });
 
   it('prompts for the password interactively when none is given', async () => {
-    breakKeytar();
+    breakKeychain();
     const mods = load();
     const secrets = new mods.SecretsService();
     const prompt = jest
@@ -149,7 +142,7 @@ describe.each(MODES)('runCli — keychain unavailable (%s)', (_mode, breakKeytar
   });
 
   it('explains the keychain failure before "No password supplied" when non-interactive', async () => {
-    breakKeytar();
+    breakKeychain();
     const mods = load();
     const { deps, err, exit } = makeDeps(mods, { interactive: false });
 
@@ -161,7 +154,7 @@ describe.each(MODES)('runCli — keychain unavailable (%s)', (_mode, breakKeytar
   });
 
   it('reports a wrong password as bad credentials, not as a keychain error', async () => {
-    breakKeytar();
+    breakKeychain();
     const mods = load();
     const createService = jest.fn().mockRejectedValue(new mods.PyiCloudFailedLoginException('bad'));
     const { deps, err, exit } = makeDeps(mods, { interactive: false, createService });
@@ -175,7 +168,7 @@ describe.each(MODES)('runCli — keychain unavailable (%s)', (_mode, breakKeytar
   });
 
   it('--delete-from-keyring warns and continues', async () => {
-    breakKeytar();
+    breakKeychain();
     const mods = load();
     const { deps, err, exit } = makeDeps(mods, { interactive: false });
 
@@ -197,7 +190,7 @@ describe.each(MODES)('runCli — keychain unavailable (%s)', (_mode, breakKeytar
   ])(
     'stops the default (encrypted) run with exit 2 and names the flags, %s',
     async (_label, interactive, extra) => {
-      breakKeytar();
+      breakKeychain();
       const mods = load();
       const { deps, err, exit, confirm, createService } = makeDeps(mods, { interactive });
 
@@ -217,8 +210,28 @@ describe.each(MODES)('runCli — keychain unavailable (%s)', (_mode, breakKeytar
     },
   );
 
+  it('stops the default (encrypted) interactive run before asking for the password', async () => {
+    breakKeychain();
+    const mods = load();
+    const secrets = new mods.SecretsService();
+    const prompt = jest
+      .spyOn(
+        secrets as unknown as { promptForPassword: () => Promise<string> },
+        'promptForPassword',
+      )
+      .mockResolvedValue('typed-pw');
+    const { deps, err, exit, createService } = makeDeps(mods, { interactive: true, secrets });
+
+    await mods.runCli(['--username', 'u@x.com'], deps);
+
+    expect(prompt).not.toHaveBeenCalled();
+    expect(err[1]).toContain('--encryption-key-file <path>');
+    expect(exit).toHaveBeenCalledWith(2);
+    expect(createService).not.toHaveBeenCalled();
+  });
+
   it('does not need the keychain with --encryption-key-file', async () => {
-    breakKeytar();
+    breakKeychain();
     const mods = load();
     const { deps, err, exit, createService } = makeDeps(mods, { interactive: false });
 
@@ -235,20 +248,16 @@ describe.each(MODES)('runCli — keychain unavailable (%s)', (_mode, breakKeytar
 
 describe('runCli — keychain readable but not writable', () => {
   /** A keychain that reports "no entry" but rejects every write (e.g. locked). */
-  function readOnlyKeytar(): Backend {
-    const backend: Backend = {
-      getPassword: jest.fn(async () => null),
-      setPassword: jest.fn(() =>
-        Promise.reject(new Error('Cannot create an item in a locked collection')),
-      ),
-      deletePassword: jest.fn(async () => false),
-    };
-    jest.doMock('keytar', () => backend);
-    return backend;
+  function readOnlyKeychain(): void {
+    const backend = memoryBackend();
+    backend.setPassword.mockImplementation(() =>
+      Promise.reject(new Error('Cannot create an item in a locked collection')),
+    );
+    mockKeyring(backend);
   }
 
   it('stops with exit 2 when create() cannot store a new session key', async () => {
-    readOnlyKeytar();
+    readOnlyKeychain();
     const mods = load();
     // Mirrors main.ts: IcloudAuthService.create resolves the key via SessionKeyService.
     const sessionKey = new mods.SessionKeyService();
@@ -273,7 +282,7 @@ describe('runCli — keychain readable but not writable', () => {
   });
 
   it('warns instead of failing when the offered password save is rejected', async () => {
-    readOnlyKeytar();
+    readOnlyKeychain();
     const mods = load();
     const { deps, err, exit, confirm } = makeDeps(mods, { interactive: true });
 
