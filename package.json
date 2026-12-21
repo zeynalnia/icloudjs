@@ -1,6 +1,6 @@
 {
   "name": "jsicloud",
-  "version": "2.2.0",
+  "version": "3.0.0",
   "description": "Unofficial NestJS client for Apple iCloud web services (port of pyicloud).",
   "license": "MIT",
   "bin": {
