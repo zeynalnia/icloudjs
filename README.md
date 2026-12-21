@@ -719,7 +719,10 @@ surfaces Apple's actual reason/code (e.g. `↳ Invalid email/password combinatio
   never a wrong password. Apple **deprecated the legacy plaintext sign-in** (it
   now `503`s); this client uses the modern **SRP-6a** handshake
   (`/signin/init` → `/signin/complete`, via [`@foxt/js-srp`](https://www.npmjs.com/package/@foxt/js-srp)),
-  so that cause is handled. A remaining `503` means Apple is **throttling** or
+  so that cause is handled. Apple also `503`s `/signin/init` when the request
+  lacks `X-Apple-Frame-Id` (required since 2026-12-11); this client sends it,
+  mirroring `X-Apple-OAuth-State`, so upgrade if you're on an older release.
+  A remaining `503` means Apple is **throttling** or
   **blocking** the request (anti-automation, or after several rapid attempts):
   - The client sends a browser-like `User-Agent` ([`DEFAULT_USER_AGENT`](./src/constants.ts))
     because Apple `503`s many non-browser clients. Override it with the

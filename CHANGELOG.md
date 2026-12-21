@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Sign-in sends the `X-Apple-Frame-Id` header (same value as
+  `X-Apple-OAuth-State`) on the idmsa auth requests. Since 2026-12-11 Apple
+  answers `signin/init` with `503 Service Temporarily Unavailable` without it,
+  which surfaced as `PyiCloudFailedLoginException: Invalid email/password
+  combination`, so no fresh sign-in or 2FA code request could succeed.
+
 ## [2.1.0] - 2026-06-04
 
 ### Changed

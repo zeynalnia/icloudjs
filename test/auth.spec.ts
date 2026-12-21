@@ -483,6 +483,8 @@ describe('China mode (hosts .com.cn) + GLOBAL OAuth redirect', () => {
     let widgetKeyHeader: string | undefined;
     let originHeader: string | undefined;
     let fdClientInfoHeader: string | undefined;
+    let oauthStateHeader: string | undefined;
+    let frameIdHeader: string | undefined;
 
     // OAuth widget warm-up on the CN host (required before signin/init).
     nock('https://idmsa.apple.com.cn')
@@ -503,6 +505,8 @@ describe('China mode (hosts .com.cn) + GLOBAL OAuth redirect', () => {
         widgetKeyHeader = h['x-apple-widget-key'];
         originHeader = h['origin'];
         fdClientInfoHeader = h['x-apple-i-fd-client-info'];
+        oauthStateHeader = h['x-apple-oauth-state'];
+        frameIdHeader = h['x-apple-frame-id'];
         return [
           200,
           {
@@ -568,6 +572,10 @@ describe('China mode (hosts .com.cn) + GLOBAL OAuth redirect', () => {
     expect(fdClientInfoHeader).toBeDefined();
     expect(JSON.parse(fdClientInfoHeader as string)).toMatchObject({ V: '1.1' });
 
+    // Apple 503s signin/init without X-Apple-Frame-Id; it must echo the OAuth state.
+    expect(oauthStateHeader).toMatch(/^auth-/);
+    expect(frameIdHeader).toBe(oauthStateHeader);
+
     // The CN account-login fixture still resolved correctly.
     expect(service.getWebserviceUrl('drivews')).toBe(
       'https://p31-drivews.icloud.com:443',
@@ -614,5 +622,24 @@ describe('withFamily option', () => {
     // The false flag reaches the constructed FindMyiPhone service.
     const fmip = await service.findMyiPhone();
     expect((fmip as unknown as { withFamily: boolean }).withFamily).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 8. getAuthHeaders — X-Apple-Frame-Id
+// ---------------------------------------------------------------------------
+
+describe('getAuthHeaders — X-Apple-Frame-Id', () => {
+  it('sends X-Apple-Frame-Id equal to X-Apple-OAuth-State (Apple 503s signin/init without it)', async () => {
+    const service = await auth();
+    const headers = service.getAuthHeaders();
+    expect(headers['X-Apple-OAuth-State']).toMatch(/^auth-/);
+    expect(headers['X-Apple-Frame-Id']).toBe(headers['X-Apple-OAuth-State']);
+  });
+
+  it('keeps X-Apple-Frame-Id when overrides are applied (2FA path)', async () => {
+    const service = await auth();
+    const headers = service.getAuthHeaders({ Accept: 'application/json' });
+    expect(headers['X-Apple-Frame-Id']).toBe(headers['X-Apple-OAuth-State']);
   });
 });
