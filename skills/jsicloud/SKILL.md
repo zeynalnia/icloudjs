@@ -61,7 +61,9 @@ npm i jsicloud
   (keytar) saved. Store the password again; an encrypted session left by 2.x
   raises `PyiCloudSessionKeyMissingException` (CLI: exit `2`) until you pass the
   old key with `encryptionKeyFile` or delete the listed files and sign in again
-  (with 2FA). macOS and Windows entries carry over.
+  (with 2FA). macOS and Windows entries carry over (Windows: keytar's
+  `<service>/<Apple ID>` target and UTF-8 credential blob; derived from both
+  libraries' source, not verified on a Windows machine).
 - If you import the NestJS module, ensure `import 'reflect-metadata';` runs once
   at process start (Nest apps already do this).
 

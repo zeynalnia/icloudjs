@@ -29,7 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are gone.
 - Storage layout per platform: **macOS** uses the same Keychain items as 2.x
   (service + account). **Windows** uses keytar's credential target name,
-  `<service>/<Apple ID>`, so 2.x entries are kept. **Linux** uses the Secret
+  `<service>/<Apple ID>`, and keytar's credential blob format (the raw UTF-8
+  bytes of the secret, not the library's default UTF-16), so 2.x entries are
+  kept. The Windows compatibility is derived from both libraries' source and
+  has not been verified on a Windows machine. **Linux** uses the Secret
   Service only: jsicloud pins that store, so a missing Secret Service raises
   `PyiCloudKeychainUnavailableException` instead of silently falling back to
   the in-memory kernel keyring, whose entries are lost on reboot.
@@ -60,7 +63,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Migrating from 2.x
 
 - **macOS:** nothing to do.
-- **Windows:** nothing to do; stored passwords and session keys are kept.
+- **Windows:** nothing to do; stored passwords and session keys are kept
+  (derived from both libraries' source; not verified on Windows).
 - **Linux:** the password and session key that 2.x stored are not visible to
   3.0.0. Store the password again (the CLI offers "Save password in keyring?"
   after an interactive sign-in, or call

@@ -547,7 +547,7 @@ The keychain works on **Windows, macOS, and Linux** through
 | OS | Backend | Entry layout | Extra system requirements |
 |----|---------|--------------|---------------------------|
 | **macOS** | Keychain | generic password, service = service name, account = Apple ID | None |
-| **Windows** | Credential Manager | generic credential, target `<service>/<Apple ID>` | None |
+| **Windows** | Credential Manager | generic credential, target `<service>/<Apple ID>`, UTF-8 credential blob | None |
 | **Linux** | Secret Service (D-Bus) | item with attributes `service` + `username` | A running, unlocked Secret Service (GNOME Keyring, KWallet, …) on a D-Bus session bus |
 
 Notes:
@@ -562,9 +562,11 @@ Notes:
   fail with `PyiCloudKeychainUnavailableException` instead of silently using
   the kernel keyring, whose entries are lost on reboot.
 - **Upgrading from jsicloud 2.x (keytar).** macOS and Windows use the same
-  entries as 2.x, so stored passwords and session keys carry over. On Linux the
-  2.x entries are not visible to 3.x: store the password again, and sign in
-  again (see the CHANGELOG's 3.0.0 migration notes).
+  entries as 2.x, so stored passwords and session keys carry over. (On Windows
+  this means keytar's target name and UTF-8 credential blob; that is derived
+  from both libraries' source and has not been verified on a Windows machine.)
+  On Linux the 2.x entries are not visible to 3.x: store the password again,
+  and sign in again (see the CHANGELOG's 3.0.0 migration notes).
 - **Sharing with Python `pyicloud`.** Both use the service name
   `pyicloud://icloud-password`, but each keyring library lays out entries its
   own way per platform, so a password saved by one tool is not guaranteed to be
@@ -644,7 +646,8 @@ corrupted), reading it throws `PyiCloudSessionDecryptionException` — pass the
 correct key (`--encryption-key-file`) or delete the file to start fresh.
 
 If the files are encrypted but the keychain has **no** key for the account
-(typical once after upgrading jsicloud 2.x → 3.x on Linux), `create()` throws
+(for example after upgrading jsicloud 2.x → 3.x on Linux, or when the key was
+deleted from the keychain), `create()` throws
 `PyiCloudSessionKeyMissingException` (a `PyiCloudSessionDecryptionException`,
 with the file paths in `.files`) **before** generating a new key, so neither the
 keychain nor the files are changed. The CLI reports it and exits with code 2.

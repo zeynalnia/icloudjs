@@ -20,6 +20,12 @@
  *    (same item keytar wrote). No target: on macOS a target selects a keychain.
  *  - Windows: a generic credential whose target name is `service/account`,
  *    which is keytar's layout (the library default would be `account.service`).
+ *    The credential blob holds the raw UTF-8 bytes of the password, as keytar
+ *    wrote it (keytar_win.cc: `CredentialBlob = password.data()`). The
+ *    library's getPassword/setPassword use UTF-16 LE on Windows instead, so a
+ *    2.x entry would read back as garbage or fail with `BadEncoding`. On
+ *    Windows we therefore use getSecret/setSecret and do the UTF-8 encoding
+ *    ourselves. (Derived from both libraries' source; not run on Windows.)
  *  - Linux: a Secret Service item searched by {service, username}. keytar used
  *    {service, account}, so 2.x items are NOT visible here. The store is pinned
  *    to `secret-service`: without the pin the library silently falls back to
@@ -105,6 +111,23 @@ function openEntry(keyring: Keyring, service: string, account: string): AsyncEnt
 }
 
 /**
+ * Read the password of an opened entry. On Windows the blob is read as bytes
+ * and decoded as UTF-8 (keytar's format); elsewhere the library's string API
+ * already matches what keytar stored.
+ */
+async function readPassword(entry: AsyncEntry): Promise<string | null> {
+  if (process.platform !== 'win32') return entry.getPassword();
+  const bytes = await entry.getSecret();
+  return bytes ? Buffer.from(bytes).toString('utf8') : null;
+}
+
+/** Write the password of an opened entry; on Windows as UTF-8 bytes (see {@link readPassword}). */
+function writePassword(entry: AsyncEntry, password: string): Promise<void> {
+  if (process.platform !== 'win32') return entry.setPassword(password);
+  return entry.setSecret(Buffer.from(password, 'utf8'));
+}
+
+/**
  * Wrap the binding so a failure to reach the secret store becomes
  * {@link PyiCloudKeychainUnavailableException}.
  *
@@ -129,9 +152,9 @@ function wrap(keyring: Keyring): Keychain {
     }
   };
   return {
-    getPassword: (service, account) => guard(service, account, (e) => e.getPassword()),
+    getPassword: (service, account) => guard(service, account, readPassword),
     setPassword: (service, account, password) =>
-      guard(service, account, (e) => e.setPassword(password)),
+      guard(service, account, (e) => writePassword(e, password)),
     deletePassword: (service, account) => guard(service, account, (e) => e.deletePassword()),
   };
 }

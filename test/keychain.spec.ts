@@ -190,6 +190,9 @@ describe('entry layout per platform', () => {
     ]);
     expect(backend.setPassword).toHaveBeenCalledWith('pw');
     expect(backend.deletePassword).toHaveBeenCalledTimes(1);
+    expect(backend.getPassword).toHaveBeenCalled();
+    expect(backend.getSecret).not.toHaveBeenCalled();
+    expect(backend.setSecret).not.toHaveBeenCalled();
   });
 
   it("Windows: keytar's `service/account` target name", async () => {
@@ -222,6 +225,18 @@ describe('entry layout per platform', () => {
       });
     }
   });
+
+  it.each(['darwin', 'linux'] as const)(
+    '%s: reads and writes through getPassword/setPassword (string API)',
+    async (platform) => {
+      const { backend } = await exercise(platform);
+      expect(backend.getPassword).toHaveBeenCalledTimes(2);
+      expect(backend.setPassword).toHaveBeenCalledWith('pw');
+      expect(backend.setPassword).toHaveBeenCalledTimes(2);
+      expect(backend.getSecret).not.toHaveBeenCalled();
+      expect(backend.setSecret).not.toHaveBeenCalled();
+    },
+  );
 
   it('windowsTarget joins service and account with a slash', () => {
     const { keychain } = isolated();
@@ -331,5 +346,124 @@ describe('a working, empty keychain', () => {
     const err = await new SecretsService().getPasswordFromKeyring('').catch((e: unknown) => e);
     expect(err).toBe(argError);
     expect(err).not.toBeInstanceOf(exc.PyiCloudKeychainUnavailableException);
+  });
+});
+
+describe("Windows: keytar's UTF-8 credential blob", () => {
+  /**
+   * A stateful Windows backend: getSecret/setSecret hold the raw credential
+   * blob, as Credential Manager does. getPassword/setPassword would decode it
+   * as UTF-16 LE, which is wrong for keytar's blobs, so they must not be used.
+   */
+  function blobBackend(initial: Uint8Array | null = null) {
+    let blob: number[] | null = initial ? Array.from(initial) : null;
+    const backend = memoryBackend();
+    backend.getSecret.mockImplementation(async () => (blob ? [...blob] : null));
+    backend.setSecret.mockImplementation(async (bytes: Uint8Array) => {
+      blob = Array.from(bytes);
+    });
+    backend.deletePassword.mockImplementation(async () => {
+      const had = blob !== null;
+      blob = null;
+      return had;
+    });
+    return { backend, blob: () => blob };
+  }
+
+  function expectNoStringApi(backend: EntryBackend) {
+    expect(backend.getPassword).not.toHaveBeenCalled();
+    expect(backend.setPassword).not.toHaveBeenCalled();
+  }
+
+  // 'pässwörd€' is 13 UTF-8 bytes: an odd length, which UTF-16 cannot decode.
+  it.each(['pässwörd€', 'abc', 'pw12'])(
+    'reads a blob keytar wrote as raw UTF-8 (%j)',
+    async (password) => {
+      const utf8 = Buffer.from(password, 'utf8');
+      const { backend } = blobBackend(utf8);
+      mockKeyring(backend);
+      await withPlatform('win32', async () => {
+        const { SecretsService } = isolated();
+        const secrets = new SecretsService();
+        await expect(secrets.getPasswordFromKeyring(USER)).resolves.toBe(password);
+        await expect(secrets.passwordExistsInKeyring(USER)).resolves.toBe(true);
+      });
+      expect(backend.getSecret).toHaveBeenCalled();
+      expectNoStringApi(backend);
+    },
+  );
+
+  it.each(['pässwörd€', 'abc'])(
+    'writes exactly the UTF-8 bytes and reads them back (%j)',
+    async (password) => {
+      const { backend, blob } = blobBackend();
+      mockKeyring(backend);
+      await withPlatform('win32', async () => {
+        const { SecretsService } = isolated();
+        const secrets = new SecretsService();
+        await secrets.storePasswordInKeyring(USER, password);
+        expect(blob()).toEqual(Array.from(Buffer.from(password, 'utf8')));
+        await expect(secrets.getPasswordFromKeyring(USER)).resolves.toBe(password);
+      });
+      expect(backend.setSecret).toHaveBeenCalledTimes(1);
+      const written = backend.setSecret.mock.calls[0][0] as Uint8Array;
+      expect(written).toBeInstanceOf(Uint8Array);
+      expect(Buffer.from(written).equals(Buffer.from(password, 'utf8'))).toBe(true);
+      expectNoStringApi(backend);
+    },
+  );
+
+  it('round-trips the session key through the blob', async () => {
+    const { backend, blob } = blobBackend();
+    mockKeyring(backend);
+    await withPlatform('win32', async () => {
+      const { SessionKeyService } = isolated();
+      const keys = new SessionKeyService();
+      await expect(keys.keyExistsInKeychain(USER)).resolves.toBe(false);
+      const key = await keys.resolveKey({ accountName: USER, encrypt: true });
+      expect(key?.length).toBe(32);
+      expect(blob()).not.toBeNull();
+      await expect(keys.keyExistsInKeychain(USER)).resolves.toBe(true);
+      await expect(keys.resolveKey({ accountName: USER, encrypt: true })).resolves.toEqual(key);
+    });
+    expectNoStringApi(backend);
+  });
+
+  it('treats a null blob as no stored password', async () => {
+    const { backend } = blobBackend();
+    mockKeyring(backend);
+    await withPlatform('win32', async () => {
+      const { SecretsService, SessionKeyService, exc } = isolated();
+      const secrets = new SecretsService();
+      const err = await secrets.getPasswordFromKeyring(USER).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(exc.PyiCloudNoStoredPasswordAvailableException);
+      await expect(secrets.passwordExistsInKeyring(USER)).resolves.toBe(false);
+      await expect(new SessionKeyService().keyExistsInKeychain(USER)).resolves.toBe(false);
+    });
+    expect(backend.getSecret).toHaveBeenCalled();
+    expectNoStringApi(backend);
+  });
+
+  it('maps a rejected getSecret/setSecret to PyiCloudKeychainUnavailableException with cause', async () => {
+    const backend = rejectingBackend('Platform failure: access denied');
+    mockKeyring(backend);
+    await withPlatform('win32', async () => {
+      const { SecretsService, exc } = isolated();
+      const secrets = new SecretsService();
+      for (const call of [
+        () => secrets.getPasswordFromKeyring(USER),
+        () => secrets.storePasswordInKeyring(USER, 'pw'),
+      ]) {
+        const err = await call().catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(exc.PyiCloudKeychainUnavailableException);
+        expect((err as Error).message).toContain('access denied');
+        expect(((err as { cause?: Error }).cause as Error).message).toBe(
+          'Platform failure: access denied',
+        );
+      }
+    });
+    expect(backend.getSecret).toHaveBeenCalledTimes(1);
+    expect(backend.setSecret).toHaveBeenCalledTimes(1);
+    expectNoStringApi(backend);
   });
 });

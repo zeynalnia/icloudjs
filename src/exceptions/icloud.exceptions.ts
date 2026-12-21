@@ -178,10 +178,11 @@ export class PyiCloudSessionDecryptionException extends PyiCloudException {
  * read. Raised BEFORE a new key is generated, so the keychain is left as it
  * was and the files are neither overwritten nor deleted.
  *
- * Expected once after upgrading jsicloud 2.x to 3.x on Linux: 3.x cannot see
- * the keychain entries 2.x saved (see the CHANGELOG). Recover by passing the
- * original key with `encryptionKeyFile` / `--encryption-key-file`, or by
- * deleting {@link files} and signing in again.
+ * This happens, for example, after upgrading jsicloud 2.x to 3.x on Linux
+ * (3.x cannot see the keychain entries 2.x saved, see the CHANGELOG) or when
+ * the key was deleted from the keychain. Recover by passing the original key
+ * with `encryptionKeyFile` / `--encryption-key-file`, or by deleting
+ * {@link files} and signing in again.
  */
 export class PyiCloudSessionKeyMissingException extends PyiCloudSessionDecryptionException {
   /** Absolute paths of the encrypted session files that cannot be read. */
@@ -191,8 +192,9 @@ export class PyiCloudSessionKeyMissingException extends PyiCloudSessionDecryptio
     super(
       `The saved session for ${accountName} is encrypted, but the OS keychain ` +
         'has no session-encryption key for it, so it cannot be read ' +
-        `(${files.join(', ')}). This is expected once after upgrading to ` +
-        'jsicloud 3 on Linux, which cannot see keychain entries saved by 2.x. ' +
+        `(${files.join(', ')}). This happens, for example, after upgrading to ` +
+        'jsicloud 3 on Linux (which cannot see keychain entries saved by 2.x) ' +
+        'or when the key was deleted from the keychain. ' +
         'Either pass the original key (`encryptionKeyFile` / ' +
         '`--encryption-key-file <path>`), or delete those files and sign in ' +
         'again (two-factor authentication will be required).',

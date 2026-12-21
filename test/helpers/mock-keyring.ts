@@ -6,7 +6,10 @@
  */
 
 /** The per-entry operations jsicloud calls on an `AsyncEntry`. */
-export type EntryBackend = Record<'getPassword' | 'setPassword' | 'deletePassword', jest.Mock>;
+export type EntryBackend = Record<
+  'getPassword' | 'setPassword' | 'getSecret' | 'setSecret' | 'deletePassword',
+  jest.Mock
+>;
 
 /** One opened entry: how the keychain module addressed it. */
 export interface OpenedEntry {
@@ -25,6 +28,8 @@ export function rejectingBackend(message = NO_SECRET_SERVICE): EntryBackend {
   return {
     getPassword: jest.fn(() => Promise.reject(new Error(message))),
     setPassword: jest.fn(() => Promise.reject(new Error(message))),
+    getSecret: jest.fn(() => Promise.reject(new Error(message))),
+    setSecret: jest.fn(() => Promise.reject(new Error(message))),
     deletePassword: jest.fn(() => Promise.reject(new Error(message))),
   };
 }
@@ -34,6 +39,8 @@ export function memoryBackend(): EntryBackend {
   return {
     getPassword: jest.fn(async () => null),
     setPassword: jest.fn(async () => undefined),
+    getSecret: jest.fn(async () => null),
+    setSecret: jest.fn(async () => undefined),
     deletePassword: jest.fn(async () => false),
   };
 }
