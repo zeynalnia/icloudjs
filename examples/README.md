@@ -39,7 +39,7 @@ All examples read configuration from the environment:
 | Variable | Used by | Notes |
 |----------|---------|-------|
 | `APPLE_ID` | all | **Required.** Your Apple ID (email). |
-| `APPLE_PASSWORD` | all | Optional. If omitted, the password is resolved from the OS keyring (keytar), or prompted for interactively. |
+| `APPLE_PASSWORD` | all | Optional. If omitted, the password is resolved from the OS keyring (`@napi-rs/keyring`), or prompted for interactively. |
 | `DRIVE_FILE` | `03` | Name of a file at the Drive root to download (e.g. `report.pdf`). |
 | `FMIP_PLAY_SOUND` | `05` | Set to `1` to actually play a sound on the device. |
 | `FMIP_MESSAGE` | `05` | Set to `1` to actually display a message on the device. |

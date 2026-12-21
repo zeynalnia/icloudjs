@@ -54,7 +54,7 @@ export async function login(accountName: string, password?: string): Promise<Icl
 ```
 
 To resolve the password from the OS keychain instead of passing it, omit
-`password` (keytar must be working) or pre-store it:
+`password` (the OS keychain must be usable) or pre-store it:
 
 ```ts
 const secrets = new SecretsService();

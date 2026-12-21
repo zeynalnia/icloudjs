@@ -4,7 +4,7 @@
  *
  * Both `forRoot` and `forRootAsync` register:
  *   - the resolved `IcloudModuleOptions` under the `ICLOUD_OPTIONS` token,
- *   - the stateless `SecretsService` (keytar wrapper),
+ *   - the stateless `SecretsService` (OS keychain wrapper),
  *   - an async factory provider for `IcloudAuthService` that calls
  *     `IcloudAuthService.create(options, secrets)`.
  *

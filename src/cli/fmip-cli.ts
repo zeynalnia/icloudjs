@@ -37,6 +37,7 @@ import {
   PyiCloudFailedLoginException,
   PyiCloudKeychainUnavailableException,
   PyiCloudNoStoredPasswordAvailableException,
+  PyiCloudSessionKeyMissingException,
 } from '../exceptions/icloud.exceptions';
 import { SecretsService } from '../secrets/secrets.service';
 import { SessionKeyService } from '../secrets/session-key.service';
@@ -172,6 +173,13 @@ export interface CliDeps {
   interactive?: boolean;
   /** File writer for `--outputfile` (injectable; default `fs.writeFile`). */
   writeFile?: (path: string, contents: string) => Promise<void>;
+  /**
+   * Paths of `username`'s encrypted session files (default: none). Checked
+   * before offering to create a session-encryption key, so a new key never
+   * orphans an encrypted session whose key is missing from the keychain.
+   * The real CLI wires this to {@link IcloudAuthService.encryptedSessionFiles}.
+   */
+  encryptedSessionFiles?: (username: string) => Promise<string[]>;
 }
 
 /** Parsed/normalised command-line options. */
@@ -307,12 +315,12 @@ class UsageExit extends Error {}
 
 /**
  * Run an optional keychain operation, returning `fallback` when the keychain
- * is unavailable (keytar failed to load, or the secret store rejected the
- * call). Used for the CLI's best-effort keychain chores (offering to save /
- * clearing a stale stored password / `--delete-from-keyring`) so a run that
- * never needed the keychain is not killed by its absence. `onUnavailable`
- * runs first when the fallback is taken (e.g. to warn). Any other error
- * propagates.
+ * is unavailable (the keyring binding failed to load, or the secret store
+ * rejected the call). Used for the CLI's best-effort keychain chores
+ * (offering to save / clearing a stale stored password /
+ * `--delete-from-keyring`) so a run that never needed the keychain is not
+ * killed by its absence. `onUnavailable` runs first when the fallback is
+ * taken (e.g. to warn). Any other error propagates.
  */
 async function keychainOr<T>(
   op: () => Promise<T>,
@@ -445,26 +453,6 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<void> {
       }
     }
 
-    if (!password) {
-      try {
-        password = await deps.secrets.getPassword(username, interactive);
-      } catch (err) {
-        // Non-interactive + no stored password → fall through to the usage
-        // error below (argparse `parser.error("No password supplied")`). Any
-        // other cause (e.g. the keychain itself is unavailable) is reported
-        // first so the user sees why and how to fix it.
-        if (!(err instanceof PyiCloudNoStoredPasswordAvailableException)) {
-          deps.errlog((err as Error).message);
-        }
-        password = '';
-      }
-    }
-
-    if (!password) {
-      deps.errlog('No password supplied');
-      return void deps.exit(2);
-    }
-
     // Bootstrap the session-encryption key BEFORE building the session. When
     // encryption is on and no explicit key file is given, the key lives in the
     // OS keychain; in an interactive run we ask before silently creating one so
@@ -472,13 +460,26 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<void> {
     // falls through to create()/resolveKey, which auto-creates the key silently
     // (the library default). Keyed by the SAME trimmed username passed below.
     // Without a usable keychain this path cannot work: stop with a usage error
-    // naming the two flags that avoid it.
+    // naming the two flags that avoid it. Done before the password is asked
+    // for, so a run that cannot go on fails before prompting.
     const trimmedUsername = username.trim();
     const keyInKeychain = options.encrypt && !options.encryptionKeyFile;
     if (keyInKeychain) {
       try {
         const hasKey =
           await deps.sessionKey.keyExistsInKeychain(trimmedUsername);
+        // An encrypted session without its key (e.g. after upgrading to
+        // jsicloud 3 on Linux) must not be orphaned by a freshly created key.
+        const orphaned = hasKey
+          ? []
+          : ((await deps.encryptedSessionFiles?.(trimmedUsername)) ?? []);
+        if (orphaned.length > 0) {
+          deps.errlog(
+            new PyiCloudSessionKeyMissingException(trimmedUsername, orphaned)
+              .message,
+          );
+          return void deps.exit(2);
+        }
         if (!hasKey && interactive) {
           if (
             await deps.confirm(
@@ -505,6 +506,26 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<void> {
       }
     }
 
+    if (!password) {
+      try {
+        password = await deps.secrets.getPassword(username, interactive);
+      } catch (err) {
+        // Non-interactive + no stored password → fall through to the usage
+        // error below (argparse `parser.error("No password supplied")`). Any
+        // other cause (e.g. the keychain itself is unavailable) is reported
+        // first so the user sees why and how to fix it.
+        if (!(err instanceof PyiCloudNoStoredPasswordAvailableException)) {
+          deps.errlog((err as Error).message);
+        }
+        password = '';
+      }
+    }
+
+    if (!password) {
+      deps.errlog('No password supplied');
+      return void deps.exit(2);
+    }
+
     try {
       api = await deps.createService(
         trimmedUsername,
@@ -516,7 +537,8 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<void> {
 
       // Offer to persist a freshly-typed password. Only interactive runs ask,
       // and only when the keychain is usable: a run that avoids the keychain
-      // (keytar failed to load) must not die after a successful sign-in.
+      // (the keyring binding failed to load) must not die after a successful
+      // sign-in.
       if (
         interactive &&
         !(await keychainOr(
@@ -576,6 +598,11 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<void> {
       // can be read but not written fails only here.
       if (keyInKeychain && err instanceof PyiCloudKeychainUnavailableException) {
         reportEncryptionKeychainUnavailable(err, deps.errlog);
+        return void deps.exit(2);
+      }
+      // create() found an encrypted session whose key is not in the keychain.
+      if (err instanceof PyiCloudSessionKeyMissingException) {
+        deps.errlog(err.message);
         return void deps.exit(2);
       }
       if (!(err instanceof PyiCloudFailedLoginException)) {

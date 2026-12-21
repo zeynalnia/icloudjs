@@ -435,7 +435,7 @@ function raiseError(code: string | number | undefined, reason: string, ctx: Rais
 
 ## Infrastructure (rarely needed directly)
 
-### `SecretsService` (keytar wrapper, `service='pyicloud://icloud-password'`)
+### `SecretsService` (OS keychain wrapper, `service='pyicloud://icloud-password'`)
 ```ts
 async getPassword(username: string, interactive?: boolean): Promise<string>  // interactive defaults to process.stdout.isTTY at call time
 async passwordExistsInKeyring(username: string): Promise<boolean>
@@ -486,8 +486,8 @@ re-written encrypted on the next persist. Both files keep mode `0o600`.
 @Injectable()
 class SessionKeyService {
   generateKey(): Buffer                                                   // [local] crypto.randomBytes(32)
-  async getKeyFromKeychain(account: string): Promise<Buffer | null>       // [I/O] keytar; throws if decoded length !== 32
-  async storeKeyInKeychain(account: string, key: Buffer): Promise<void>   // [I/O] keytar (base64)
+  async getKeyFromKeychain(account: string): Promise<Buffer | null>       // [I/O] keychain; throws if decoded length !== 32
+  async storeKeyInKeychain(account: string, key: Buffer): Promise<void>   // [I/O] keychain (base64)
   async keyExistsInKeychain(account: string): Promise<boolean>           // [I/O]
   async readKeyFile(filePath: string): Promise<Buffer>                    // [I/O] base64, trimmed; throws if length !== 32
   async resolveKey(opts: { accountName: string; encrypt: boolean; encryptionKeyFile?: string }): Promise<Buffer | null>  // [I/O]

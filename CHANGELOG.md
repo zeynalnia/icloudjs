@@ -7,6 +7,72 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### ⚠ BREAKING
+
+- The OS keychain is now accessed through
+  [`@napi-rs/keyring`](https://github.com/Brooooooklyn/keyring-node) instead of
+  `keytar`. **Linux users must store their password again and sign in again**:
+  keytar saved Secret Service items with the attributes `service` + `account`,
+  while `@napi-rs/keyring` looks them up by `service` + `username`, so the
+  entries 2.x saved (the iCloud password and the session-encryption key) cannot
+  be read by 3.0.0. See *Migrating from 2.x* below.
+
+### Changed
+
+- Replaced `keytar` (archived, runs an install script, pulls in the
+  unmaintained `prebuild-install` → `tar-fs` → `tar-stream` chain) with
+  `@napi-rs/keyring` `^2.1.3`, which ships prebuilt binaries as per-platform
+  optional dependencies and has no install script. Nothing is compiled at
+  install time, npm >= 12 needs no `install-scripts` approval, and Linux no
+  longer needs a system libsecret (a running Secret Service is still needed).
+  The `allowScripts` entry for keytar and the CI steps that installed libsecret
+  are gone.
+- Storage layout per platform: **macOS** uses the same Keychain items as 2.x
+  (service + account). **Windows** uses keytar's credential target name,
+  `<service>/<Apple ID>`, so 2.x entries are kept. **Linux** uses the Secret
+  Service only: jsicloud pins that store, so a missing Secret Service raises
+  `PyiCloudKeychainUnavailableException` instead of silently falling back to
+  the in-memory kernel keyring, whose entries are lost on reboot.
+- `PyiCloudKeychainUnavailableException` messages no longer give keytar advice
+  (`npm install-scripts approve keytar`, libsecret). They now explain a missing
+  prebuilt binary for the platform (or omitted optional dependencies), or a
+  missing Secret Service on Linux, and still name `password` / `--password`,
+  `encryptionKeyFile` / `--encryption-key-file <path>` and `encrypt: false` /
+  `--no-encrypt`.
+- The `jsicloud` CLI checks the session-encryption key before it asks for the
+  password, so a default (encrypted) interactive run without a usable keychain
+  stops with exit code 2 before prompting.
+
+### Added
+
+- `PyiCloudSessionKeyMissingException` (a `PyiCloudSessionDecryptionException`):
+  `IcloudAuthService.create` throws it when the persisted session files are
+  encrypted but the keychain has no session-encryption key for the account. It
+  is raised **before** a new key would be generated, so the keychain and the
+  files are left unchanged, and it lists the files in `.files`. Before, a new
+  key was generated and stored, and the run (and every later one) failed with
+  a bare "Failed to decrypt the session file". The CLI reports it and exits
+  with code 2.
+- `IcloudAuthService.encryptedSessionFiles(accountName, cookieDir?)` and
+  `SessionStore.encryptedFiles(dir, name)` list an account's encrypted session
+  files without decrypting them.
+
+### Migrating from 2.x
+
+- **macOS:** nothing to do.
+- **Windows:** nothing to do; stored passwords and session keys are kept.
+- **Linux:** the password and session key that 2.x stored are not visible to
+  3.0.0. Store the password again (the CLI offers "Save password in keyring?"
+  after an interactive sign-in, or call
+  `SecretsService.storePasswordInKeyring`). The encrypted session left by 2.x
+  then raises `PyiCloudSessionKeyMissingException` (CLI: exit code 2, naming the
+  files). Either delete those files and sign in again, which needs two-factor
+  authentication, or keep the session by passing the old key as a key file:
+  the 2.x entries are still in your Secret Service, so with `secret-tool`
+  (package `libsecret-tools`) `secret-tool lookup service
+  jsicloud://session-encryption-key account <Apple ID> > icloud.key` writes it
+  out for `--encryption-key-file icloud.key` / `encryptionKeyFile`.
+
 ## [2.2.0] - 2026-12-21
 
 ### Changed
@@ -30,12 +96,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   session when the keychain is unavailable, as it already did for an empty one.
 - The `jsicloud` CLI no longer needs the keychain when it is not used: with
   `--password` plus `--no-encrypt` or `--encryption-key-file <path>` it signs
-  in without touching keytar (it skips the "Save password in keyring?" offer
-  and the stale-password cleanup), when it cannot read a password it says why
-  before "No password supplied", and `--delete-from-keyring` warns and carries
-  on. With encryption on (the default) and no `--encryption-key-file`, the
-  session key lives in the keychain, so the CLI stops with exit code 2 and
-  names those two flags instead of failing with a raw keychain error.
+  in even when the keychain is unusable (the "Save password in keyring?" offer
+  and the stale-password cleanup are skipped then), when it cannot read a
+  password it says why before "No password supplied", and
+  `--delete-from-keyring` warns and carries on. With encryption on (the default)
+  and no `--encryption-key-file`, the session key lives in the keychain, so the
+  CLI stops with exit code 2 and names those two flags instead of failing with a
+  raw keychain error.
 - Upgraded `tough-cookie` 4 → 6, which ships its own TypeScript types
   (`@types/tough-cookie` is no longer needed). Cookie files saved by earlier
   versions load unchanged. The `CookieJar` and `Cookie` types in the public

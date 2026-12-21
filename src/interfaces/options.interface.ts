@@ -9,7 +9,7 @@ export interface IcloudModuleOptions {
   accountName: string;
   /**
    * Account password. If omitted, it is resolved from the OS keyring
-   * (keytar) by account name, or — when interactive — prompted for.
+   * (`@napi-rs/keyring`) by account name, or — when interactive — prompted for.
    */
   password?: string;
   /**
