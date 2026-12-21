@@ -47,7 +47,7 @@ import axios, {
 } from 'axios';
 import { wrapper } from 'axios-cookiejar-support';
 import { HttpsCookieAgent } from 'http-cookie-agent/http';
-import { Cookie, Store } from 'tough-cookie';
+import { Cookie } from 'tough-cookie';
 
 import { HEADER_DATA } from '../constants';
 import { SessionData } from '../interfaces/session-data.interface';
@@ -201,19 +201,9 @@ export class IcloudHttpService {
    * the jar's underlying tough-cookie store and pull the full list.
    */
   async getAllCookies(): Promise<Cookie[]> {
-    // `CookieJar.store` is not surfaced by @types/tough-cookie but is part of
-    // the runtime contract (the default MemoryCookieStore exposes
-    // getAllCookies). Cast through the typed Store to call it safely.
-    const store = (this.store.jar as unknown as { store: Store }).store;
-    return new Promise<Cookie[]>((resolve, reject) => {
-      store.getAllCookies((err, cookies) => {
-        if (err) {
-          reject(err);
-          return;
-        }
-        resolve(cookies);
-      });
-    });
+    // tough-cookie >= 5 exposes the jar's `store` publicly; the default
+    // MemoryCookieStore implements the promise form of getAllCookies.
+    return this.store.jar.store.getAllCookies();
   }
 
   /**

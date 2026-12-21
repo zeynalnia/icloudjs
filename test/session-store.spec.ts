@@ -122,6 +122,106 @@ describe('SessionStore', () => {
     });
   });
 
+  describe('backward compatibility', () => {
+    // Verbatim `JSON.stringify(jar.serializeSync())` output of tough-cookie
+    // 4.1.4 (jsicloud <= 2.1.x). Existing users' cookie files look like this.
+    const V4_JAR = {
+      version: 'tough-cookie@4.1.4',
+      storeType: 'MemoryCookieStore',
+      rejectPublicSuffixes: true,
+      enableLooseMode: false,
+      allowSpecialUseDomain: true,
+      prefixSecurity: 'silent',
+      cookies: [
+        {
+          key: 'X-APPLE-WEBAUTH-TOKEN',
+          value: '"v=2:t=abc"',
+          expires: '2099-01-01T00:00:00.000Z',
+          domain: 'icloud.com',
+          path: '/',
+          secure: true,
+          httpOnly: true,
+          hostOnly: false,
+          creation: '2026-01-01T00:00:00.000Z',
+          lastAccessed: '2026-01-01T00:00:00.000Z',
+        },
+        {
+          key: 'X-APPLE-WEBAUTH-VALIDATE',
+          value: '"v=1:t=upl:other"',
+          domain: 'icloud.com',
+          path: '/',
+          secure: true,
+          hostOnly: false,
+          creation: '2026-01-01T00:00:00.000Z',
+          lastAccessed: '2026-01-01T00:00:00.000Z',
+        },
+        {
+          key: 'aasp',
+          value: 'XYZ',
+          domain: 'idmsa.apple.com',
+          path: '/',
+          secure: true,
+          httpOnly: true,
+          hostOnly: false,
+          creation: '2026-01-01T00:00:00.000Z',
+          lastAccessed: '2026-01-01T00:00:00.000Z',
+        },
+        {
+          key: 'hostonly',
+          value: '1',
+          domain: 'www.icloud.com',
+          path: '/',
+          hostOnly: true,
+          creation: '2026-01-01T00:00:00.000Z',
+          lastAccessed: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+    };
+
+    it('loads a cookie file written by tough-cookie 4.x', async () => {
+      await fs.writeFile(cookieFile(), JSON.stringify(V4_JAR), 'utf-8');
+
+      const store = await SessionStore.load(dir, NAME);
+
+      expect(await store.jar.getCookieString('https://www.icloud.com/')).toBe(
+        'X-APPLE-WEBAUTH-TOKEN="v=2:t=abc"; X-APPLE-WEBAUTH-VALIDATE="v=1:t=upl:other"; hostonly=1',
+      );
+      // Domain cookies still match sibling hosts; host-only ones do not.
+      expect(await store.jar.getCookieString('https://p31-docws.icloud.com/ws')).toBe(
+        'X-APPLE-WEBAUTH-TOKEN="v=2:t=abc"; X-APPLE-WEBAUTH-VALIDATE="v=1:t=upl:other"',
+      );
+      expect(await store.jar.getCookieString('https://idmsa.apple.com/appleauth')).toBe('aasp=XYZ');
+      // Secure cookies are withheld over plain http.
+      expect(await store.jar.getCookieString('http://www.icloud.com/')).toBe('hostonly=1');
+
+      const token = (await store.jar.getCookies('https://www.icloud.com/')).find(
+        (c) => c.key === 'X-APPLE-WEBAUTH-TOKEN',
+      );
+      expect(token?.expires).toEqual(new Date('2099-01-01T00:00:00.000Z'));
+      expect(token?.httpOnly).toBe(true);
+    });
+
+    it('re-saves a 4.x cookie file with the same jar options and cookies', async () => {
+      await fs.writeFile(cookieFile(), JSON.stringify(V4_JAR), 'utf-8');
+
+      const store = await SessionStore.load(dir, NAME);
+      await store.saveCookies();
+
+      const resaved = JSON.parse(await fs.readFile(cookieFile(), 'utf-8'));
+      const { cookies, ...rest } = resaved;
+      expect(rest).toEqual({
+        ...V4_JAR,
+        cookies: undefined,
+        version: expect.stringMatching(/^tough-cookie@/),
+      });
+      expect(cookies).toHaveLength(V4_JAR.cookies.length);
+      for (const old of V4_JAR.cookies) {
+        // Every field round-trips except `lastAccessed`, which tracks access time.
+        expect(cookies).toContainEqual({ ...old, lastAccessed: expect.any(String) });
+      }
+    });
+  });
+
   describe('persistence', () => {
     it('saveSessionData round-trips mutable sessionData', async () => {
       const store = await SessionStore.load(dir, NAME);
