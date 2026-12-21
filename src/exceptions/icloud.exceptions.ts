@@ -9,7 +9,7 @@
  *   ├── PyiCloudFailedLoginException                   (SIBLING of API exc, NOT a child)
  *   ├── PyiCloud2SARequiredException
  *   ├── PyiCloudNoStoredPasswordAvailableException
- *   ├── PyiCloudKeychainUnavailableException           (jsicloud-only: keytar failed to load)
+ *   ├── PyiCloudKeychainUnavailableException           (jsicloud-only: OS keychain unusable)
  *   └── PyiCloudNoDevicesException
  *
  * Every subclass sets `this.name` and calls `Object.setPrototypeOf(this, X.prototype)`
@@ -119,15 +119,24 @@ export class PyiCloudNoStoredPasswordAvailableException extends PyiCloudExceptio
 }
 
 /**
- * The OS keychain cannot be used because the native `keytar` module failed to
- * load (binary never built, or the platform secret store such as libsecret is
- * missing). Distinct from {@link PyiCloudNoStoredPasswordAvailableException}:
- * the keychain is not merely empty, it is unreachable, so callers that can do
- * without it (e.g. prompt for the password instead) should fall back.
+ * The OS keychain cannot be used: the native `keytar` module failed to load
+ * (binary never built, or the platform secret store such as libsecret is
+ * missing), or it loaded but the secret store rejected the call (e.g. no
+ * Secret Service on a headless Linux box). Distinct from
+ * {@link PyiCloudNoStoredPasswordAvailableException}: the keychain is not
+ * merely empty, it is unreachable, so callers that can do without it (e.g.
+ * prompt for the password instead) should fall back. `cause` holds the
+ * underlying error.
  */
 export class PyiCloudKeychainUnavailableException extends PyiCloudException {
-  constructor(message?: string) {
+  /** The underlying `require('keytar')` or keytar call error. */
+  readonly cause?: unknown;
+
+  constructor(message?: string, options?: { cause?: unknown }) {
     super(message);
+    if (options && 'cause' in options) {
+      this.cause = options.cause;
+    }
     this.name = 'PyiCloudKeychainUnavailableException';
     Object.setPrototypeOf(this, PyiCloudKeychainUnavailableException.prototype);
   }

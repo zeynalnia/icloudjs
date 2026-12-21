@@ -1,29 +1,60 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- jest.isolateModules needs a synchronous require() */
 /**
- * cli-keychain-unavailable.spec.ts — `runCli` when keytar cannot be loaded.
+ * cli-keychain-unavailable.spec.ts — `runCli` when the OS keychain is unusable.
  *
- * Uses the REAL SecretsService over a keytar whose native binding is missing,
- * so the CLI sees exactly what an end user without a built keytar sees. The
- * CLI, the secrets service and the exception classes are required from one
- * isolated module registry so `instanceof` checks line up.
+ * Covers both ways the keychain goes missing:
+ *  - keytar fails to load (native binding never built);
+ *  - keytar loads but every call rejects (headless Linux, no Secret Service).
+ *
+ * Uses the REAL SecretsService and SessionKeyService over the broken keytar,
+ * so the CLI sees exactly what an end user sees. The CLI, the services and
+ * the exception classes are required from one isolated module registry so
+ * `instanceof` checks line up.
  */
 import type { CliApi, CliDeps } from '../src/cli/fmip-cli';
 
 type Isolated = {
   runCli: typeof import('../src/cli/fmip-cli').runCli;
   SecretsService: typeof import('../src/secrets/secrets.service').SecretsService;
+  SessionKeyService: typeof import('../src/secrets/session-key.service').SessionKeyService;
   PyiCloudFailedLoginException: typeof import('../src/exceptions/icloud.exceptions').PyiCloudFailedLoginException;
 };
 
-function loadWithBrokenKeytar(): Isolated {
-  jest.doMock('keytar', () => {
-    throw new Error("Cannot find module '../build/Release/keytar.node'");
-  });
+const NO_SECRET_SERVICE = 'The name org.freedesktop.secrets was not provided by any .service files';
+
+type Backend = Record<'getPassword' | 'setPassword' | 'deletePassword', jest.Mock>;
+
+const MODES: Array<[string, () => Backend | undefined]> = [
+  [
+    'keytar fails to load',
+    () => {
+      jest.doMock('keytar', () => {
+        throw new Error("Cannot find module '../build/Release/keytar.node'");
+      });
+      return undefined;
+    },
+  ],
+  [
+    'keytar loads but the secret store rejects',
+    () => {
+      const backend: Backend = {
+        getPassword: jest.fn(() => Promise.reject(new Error(NO_SECRET_SERVICE))),
+        setPassword: jest.fn(() => Promise.reject(new Error(NO_SECRET_SERVICE))),
+        deletePassword: jest.fn(() => Promise.reject(new Error(NO_SECRET_SERVICE))),
+      };
+      jest.doMock('keytar', () => backend);
+      return backend;
+    },
+  ],
+];
+
+function load(): Isolated {
   let mods!: Isolated;
   jest.isolateModules(() => {
     mods = {
       runCli: require('../src/cli/fmip-cli').runCli,
       SecretsService: require('../src/secrets/secrets.service').SecretsService,
+      SessionKeyService: require('../src/secrets/session-key.service').SessionKeyService,
       PyiCloudFailedLoginException: require('../src/exceptions/icloud.exceptions')
         .PyiCloudFailedLoginException,
     };
@@ -50,8 +81,12 @@ function makeApi(): CliApi {
 }
 
 function makeDeps(
-  secrets: InstanceType<Isolated['SecretsService']>,
-  opts: { interactive: boolean; createService?: jest.Mock },
+  mods: Isolated,
+  opts: {
+    interactive: boolean;
+    createService?: jest.Mock;
+    secrets?: InstanceType<Isolated['SecretsService']>;
+  },
 ) {
   const err: string[] = [];
   const exit = jest.fn((_code: number) => undefined as never);
@@ -59,8 +94,8 @@ function makeDeps(
   const createService = opts.createService ?? jest.fn(async () => makeApi());
   const deps: CliDeps = {
     createService: createService as never,
-    secrets,
-    sessionKey: {} as never, // unused: every run passes --no-encrypt
+    secrets: opts.secrets ?? new mods.SecretsService(),
+    sessionKey: new mods.SessionKeyService(),
     stdin: jest.fn(async () => ''),
     confirm,
     exit: exit as unknown as (code: number) => never,
@@ -71,38 +106,42 @@ function makeDeps(
   return { deps, err, exit, confirm, createService };
 }
 
-describe('runCli — keychain unavailable (keytar failed to load)', () => {
+describe.each(MODES)('runCli — keychain unavailable (%s)', (_mode, breakKeytar) => {
   it('succeeds with --password --no-encrypt -n (the documented workaround)', async () => {
-    const { runCli, SecretsService } = loadWithBrokenKeytar();
-    const { deps, exit } = makeDeps(new SecretsService(), { interactive: true });
+    breakKeytar();
+    const mods = load();
+    const { deps, exit, err } = makeDeps(mods, { interactive: true });
 
-    await runCli(['--username', 'u@x.com', '--password', 'pw', '--no-encrypt', '-n'], deps);
+    await mods.runCli(['--username', 'u@x.com', '--password', 'pw', '--no-encrypt', '-n'], deps);
 
+    expect(err).toEqual([]);
     expect(exit).toHaveBeenCalledWith(0);
   });
 
   it('succeeds interactively with --password and does not offer to save', async () => {
-    const { runCli, SecretsService } = loadWithBrokenKeytar();
-    const { deps, exit, confirm } = makeDeps(new SecretsService(), { interactive: true });
+    breakKeytar();
+    const mods = load();
+    const { deps, exit, confirm } = makeDeps(mods, { interactive: true });
 
-    await runCli(['--username', 'u@x.com', '--password', 'pw', '--no-encrypt'], deps);
+    await mods.runCli(['--username', 'u@x.com', '--password', 'pw', '--no-encrypt'], deps);
 
     expect(confirm).not.toHaveBeenCalled();
     expect(exit).toHaveBeenCalledWith(0);
   });
 
   it('prompts for the password interactively when none is given', async () => {
-    const { runCli, SecretsService } = loadWithBrokenKeytar();
-    const secrets = new SecretsService();
+    breakKeytar();
+    const mods = load();
+    const secrets = new mods.SecretsService();
     const prompt = jest
       .spyOn(
         secrets as unknown as { promptForPassword: () => Promise<string> },
         'promptForPassword',
       )
       .mockResolvedValue('typed-pw');
-    const { deps, exit, createService } = makeDeps(secrets, { interactive: true });
+    const { deps, exit, createService } = makeDeps(mods, { interactive: true, secrets });
 
-    await runCli(['--username', 'u@x.com', '--no-encrypt'], deps);
+    await mods.runCli(['--username', 'u@x.com', '--no-encrypt'], deps);
 
     expect(prompt).toHaveBeenCalledWith('u@x.com');
     expect(createService).toHaveBeenCalledWith('u@x.com', 'typed-pw', false, false, '');
@@ -110,10 +149,11 @@ describe('runCli — keychain unavailable (keytar failed to load)', () => {
   });
 
   it('explains the keychain failure before "No password supplied" when non-interactive', async () => {
-    const { runCli, SecretsService } = loadWithBrokenKeytar();
-    const { deps, err, exit } = makeDeps(new SecretsService(), { interactive: false });
+    breakKeytar();
+    const mods = load();
+    const { deps, err, exit } = makeDeps(mods, { interactive: false });
 
-    await runCli(['--username', 'u@x.com', '--no-encrypt'], deps);
+    await mods.runCli(['--username', 'u@x.com', '--no-encrypt'], deps);
 
     expect(err[0]).toContain('The OS keychain is unavailable');
     expect(err).toContain('No password supplied');
@@ -121,18 +161,126 @@ describe('runCli — keychain unavailable (keytar failed to load)', () => {
   });
 
   it('reports a wrong password as bad credentials, not as a keychain error', async () => {
-    const { runCli, SecretsService, PyiCloudFailedLoginException } = loadWithBrokenKeytar();
-    const createService = jest.fn().mockRejectedValue(new PyiCloudFailedLoginException('bad'));
-    const { deps, err, exit } = makeDeps(new SecretsService(), {
-      interactive: false,
-      createService,
-    });
+    breakKeytar();
+    const mods = load();
+    const createService = jest.fn().mockRejectedValue(new mods.PyiCloudFailedLoginException('bad'));
+    const { deps, err, exit } = makeDeps(mods, { interactive: false, createService });
 
     // Before the fix the stale-password cleanup re-threw the keychain error here.
-    await runCli(['--username', 'u@x.com', '--password', 'pw', '--no-encrypt'], deps);
+    await mods.runCli(['--username', 'u@x.com', '--password', 'pw', '--no-encrypt'], deps);
 
     expect(err[0]).toBe('Bad username or password for u@x.com');
     // Non-interactive: no retry password is available, so it stops with a usage error.
     expect(exit).toHaveBeenCalledWith(2);
+  });
+
+  it('--delete-from-keyring warns and continues', async () => {
+    breakKeytar();
+    const mods = load();
+    const { deps, err, exit } = makeDeps(mods, { interactive: false });
+
+    await mods.runCli(
+      ['--username', 'u@x.com', '--password', 'pw', '--no-encrypt', '--delete-from-keyring'],
+      deps,
+    );
+
+    expect(err).toEqual(['Keychain unavailable; nothing deleted.']);
+    expect(exit).toHaveBeenCalledWith(0);
+  });
+
+  // Default run: encryption ON and no --encryption-key-file, so the session
+  // key would live in the keychain. Must stop with a usage error naming the
+  // flags that avoid it, never silently write the session in plaintext.
+  it.each([
+    ['non-interactive (-n)', false, ['-n']],
+    ['interactive', true, []],
+  ])(
+    'stops the default (encrypted) run with exit 2 and names the flags, %s',
+    async (_label, interactive, extra) => {
+      breakKeytar();
+      const mods = load();
+      const { deps, err, exit, confirm, createService } = makeDeps(mods, { interactive });
+
+      await mods.runCli(['--username', 'u@x.com', '--password', 'pw', ...extra], deps);
+
+      expect(exit).toHaveBeenCalledTimes(1);
+      expect(exit).toHaveBeenCalledWith(2);
+      expect(err).toHaveLength(2);
+      expect(err[0]).toMatch(/^Session encryption is on, .*OS keychain, which is unavailable \(/);
+      expect(err[0]).not.toContain('\n');
+      expect(err[1]).toBe(
+        'Re-run with --encryption-key-file <path> (a base64-encoded 32-byte key) ' +
+          'or --no-encrypt (plaintext session; debugging only).',
+      );
+      expect(confirm).not.toHaveBeenCalled();
+      expect(createService).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does not need the keychain with --encryption-key-file', async () => {
+    breakKeytar();
+    const mods = load();
+    const { deps, err, exit, createService } = makeDeps(mods, { interactive: false });
+
+    await mods.runCli(
+      ['--username', 'u@x.com', '--password', 'pw', '--encryption-key-file', '/k'],
+      deps,
+    );
+
+    expect(err).toEqual([]);
+    expect(createService).toHaveBeenCalledWith('u@x.com', 'pw', false, true, '/k');
+    expect(exit).toHaveBeenCalledWith(0);
+  });
+});
+
+describe('runCli — keychain readable but not writable', () => {
+  /** A keychain that reports "no entry" but rejects every write (e.g. locked). */
+  function readOnlyKeytar(): Backend {
+    const backend: Backend = {
+      getPassword: jest.fn(async () => null),
+      setPassword: jest.fn(() =>
+        Promise.reject(new Error('Cannot create an item in a locked collection')),
+      ),
+      deletePassword: jest.fn(async () => false),
+    };
+    jest.doMock('keytar', () => backend);
+    return backend;
+  }
+
+  it('stops with exit 2 when create() cannot store a new session key', async () => {
+    readOnlyKeytar();
+    const mods = load();
+    // Mirrors main.ts: IcloudAuthService.create resolves the key via SessionKeyService.
+    const sessionKey = new mods.SessionKeyService();
+    const createService = jest.fn(
+      async (accountName: string, _pw: string, _cn: boolean, encrypt: boolean, keyFile: string) => {
+        await sessionKey.resolveKey({
+          accountName,
+          encrypt,
+          encryptionKeyFile: keyFile || undefined,
+        });
+        return makeApi();
+      },
+    );
+    const made = makeDeps(mods, { interactive: false, createService });
+
+    await mods.runCli(['--username', 'u@x.com', '--password', 'pw'], made.deps);
+
+    expect(createService).toHaveBeenCalled();
+    expect(made.err[0]).toContain('locked collection');
+    expect(made.err[1]).toContain('--encryption-key-file <path>');
+    expect(made.exit).toHaveBeenCalledWith(2);
+  });
+
+  it('warns instead of failing when the offered password save is rejected', async () => {
+    readOnlyKeytar();
+    const mods = load();
+    const { deps, err, exit, confirm } = makeDeps(mods, { interactive: true });
+
+    await mods.runCli(['--username', 'u@x.com', '--password', 'pw', '--no-encrypt'], deps);
+
+    expect(confirm).toHaveBeenCalledWith('Save password in keyring?');
+    expect(err).toEqual(['Keychain unavailable; password not saved.']);
+    expect(exit).toHaveBeenCalledWith(0);
   });
 });

@@ -307,18 +307,46 @@ class UsageExit extends Error {}
 
 /**
  * Run an optional keychain operation, returning `fallback` when the keychain
- * is unavailable (keytar failed to load). Used for the CLI's best-effort
- * keychain chores (offering to save / clearing a stale stored password) so a
- * run that never needed the keychain is not killed by its absence. Any other
- * error propagates.
+ * is unavailable (keytar failed to load, or the secret store rejected the
+ * call). Used for the CLI's best-effort keychain chores (offering to save /
+ * clearing a stale stored password / `--delete-from-keyring`) so a run that
+ * never needed the keychain is not killed by its absence. `onUnavailable`
+ * runs first when the fallback is taken (e.g. to warn). Any other error
+ * propagates.
  */
-async function keychainOr<T>(op: () => Promise<T>, fallback: T): Promise<T> {
+async function keychainOr<T>(
+  op: () => Promise<T>,
+  fallback: T,
+  onUnavailable?: () => void,
+): Promise<T> {
   try {
     return await op();
   } catch (err) {
-    if (err instanceof PyiCloudKeychainUnavailableException) return fallback;
-    throw err;
+    if (!(err instanceof PyiCloudKeychainUnavailableException)) throw err;
+    onUnavailable?.();
+    return fallback;
   }
+}
+
+/**
+ * Explain why a run with session encryption on (the default) and no
+ * `--encryption-key-file` cannot go on without the keychain, and how to
+ * proceed. The caller exits with the usage code `2`: encryption is never
+ * silently turned off.
+ */
+function reportEncryptionKeychainUnavailable(
+  err: PyiCloudKeychainUnavailableException,
+  errlog: (line: string) => void,
+): void {
+  const cause = err.cause instanceof Error ? err.cause.message : err.message;
+  errlog(
+    'Session encryption is on, and its key lives in the OS keychain, which ' +
+      `is unavailable (${cause.split('\n')[0].trim()}).`,
+  );
+  errlog(
+    'Re-run with --encryption-key-file <path> (a base64-encoded 32-byte ' +
+      'key) or --no-encrypt (plaintext session; debugging only).',
+  );
 }
 
 /** Normalise commander's parsed options into a typed {@link CliOptions}. */
@@ -387,9 +415,14 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<void> {
   const china = options.chinaMainland;
 
   // `--username … --delete-from-keyring` removes the stored password up-front
-  // and then FALLS THROUGH into the login loop (it does not return).
+  // and then FALLS THROUGH into the login loop (it does not return). Without
+  // a usable keychain there is nothing stored to delete: warn and go on.
   if (username && options.deleteFromKeyring) {
-    await deps.secrets.deletePasswordInKeyring(username);
+    await keychainOr(
+      () => deps.secrets.deletePasswordInKeyring(username),
+      undefined,
+      () => deps.errlog('Keychain unavailable; nothing deleted.'),
+    );
   }
 
   let api: CliApi | undefined;
@@ -438,28 +471,37 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<void> {
     // the user knows a keychain entry is about to appear. A non-interactive run
     // falls through to create()/resolveKey, which auto-creates the key silently
     // (the library default). Keyed by the SAME trimmed username passed below.
+    // Without a usable keychain this path cannot work: stop with a usage error
+    // naming the two flags that avoid it.
     const trimmedUsername = username.trim();
-    if (options.encrypt && !options.encryptionKeyFile) {
-      const hasKey =
-        await deps.sessionKey.keyExistsInKeychain(trimmedUsername);
-      if (!hasKey && interactive) {
-        if (
-          await deps.confirm(
-            'No session-encryption key found for ' +
-              trimmedUsername +
-              '. Create one and store it in your keychain?',
-          )
-        ) {
-          await deps.sessionKey.storeKeyInKeychain(
-            trimmedUsername,
-            deps.sessionKey.generateKey(),
-          );
-        } else {
-          deps.errlog(
-            'No encryption key; re-run with --no-encrypt for plaintext or --encryption-key-file <path>.',
-          );
-          return void deps.exit(2);
+    const keyInKeychain = options.encrypt && !options.encryptionKeyFile;
+    if (keyInKeychain) {
+      try {
+        const hasKey =
+          await deps.sessionKey.keyExistsInKeychain(trimmedUsername);
+        if (!hasKey && interactive) {
+          if (
+            await deps.confirm(
+              'No session-encryption key found for ' +
+                trimmedUsername +
+                '. Create one and store it in your keychain?',
+            )
+          ) {
+            await deps.sessionKey.storeKeyInKeychain(
+              trimmedUsername,
+              deps.sessionKey.generateKey(),
+            );
+          } else {
+            deps.errlog(
+              'No encryption key; re-run with --no-encrypt for plaintext or --encryption-key-file <path>.',
+            );
+            return void deps.exit(2);
+          }
         }
+      } catch (err) {
+        if (!(err instanceof PyiCloudKeychainUnavailableException)) throw err;
+        reportEncryptionKeychainUnavailable(err, deps.errlog);
+        return void deps.exit(2);
       }
     }
 
@@ -483,7 +525,11 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<void> {
         )) &&
         (await deps.confirm('Save password in keyring?'))
       ) {
-        await deps.secrets.storePasswordInKeyring(username, password);
+        await keychainOr(
+          () => deps.secrets.storePasswordInKeyring(username, password),
+          undefined,
+          () => deps.errlog('Keychain unavailable; password not saved.'),
+        );
       }
 
       if (api.requires2fa) {
@@ -526,6 +572,12 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<void> {
       }
       break;
     } catch (err) {
+      // create()/resolveKey stores a new key in the keychain; a keychain that
+      // can be read but not written fails only here.
+      if (keyInKeychain && err instanceof PyiCloudKeychainUnavailableException) {
+        reportEncryptionKeychainUnavailable(err, deps.errlog);
+        return void deps.exit(2);
+      }
       if (!(err instanceof PyiCloudFailedLoginException)) {
         throw err;
       }
@@ -540,7 +592,10 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<void> {
           false,
         )
       ) {
-        await deps.secrets.deletePasswordInKeyring(username);
+        await keychainOr(
+          () => deps.secrets.deletePasswordInKeyring(username),
+          undefined,
+        );
       }
 
       const message = `Bad username or password for ${username}`;

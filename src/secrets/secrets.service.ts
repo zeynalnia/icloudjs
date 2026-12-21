@@ -36,17 +36,19 @@ export class SecretsService {
    * TIME (a default-parameter expression), not once at import (the Python bug
    * captured `sys.stdout.isatty()` at import time).
    *
+   * When the keychain itself is unavailable (keytar failed to load, or the
+   * secret store rejected the call) an interactive call prompts instead, just
+   * as for an empty keychain.
+   *
    * @param username    The Apple ID.
    * @param interactive Whether prompting is allowed. Defaults to the current
    *                    TTY state, evaluated on each call.
    * @returns The resolved password.
-   * When the keychain itself is unavailable (keytar failed to load) an
-   * interactive call prompts instead, just as for an empty keychain.
    *
    * @throws PyiCloudNoStoredPasswordAvailableException when no stored password
    *         exists and the session is non-interactive.
-   * @throws PyiCloudKeychainUnavailableException when keytar cannot be loaded
-   *         and the session is non-interactive.
+   * @throws PyiCloudKeychainUnavailableException when the keychain is
+   *         unavailable and the session is non-interactive.
    */
   async getPassword(
     username: string,
@@ -86,6 +88,8 @@ export class SecretsService {
    *
    * @throws PyiCloudNoStoredPasswordAvailableException when keytar resolves
    *         `null` (no entry).
+   * @throws PyiCloudKeychainUnavailableException when the keychain is
+   *         unavailable.
    */
   async getPasswordFromKeyring(username: string): Promise<string> {
     const result = await loadKeytar().getPassword(KEYRING_SERVICE, username);
