@@ -78,5 +78,9 @@
   },
   "engines": {
     "node": ">=22"
+  },
+  "allowScripts": {
+    "keytar@7.9.0": true,
+    "@nestjs/core": false
   }
 }
