@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-21
+
 ### Changed
 
 - `keytar` is loaded lazily, on the first OS-keychain call, instead of when
@@ -149,7 +151,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Find My iPhone command-line tool and npm publishing via GitHub OIDC Trusted
   Publishing.
 
-[Unreleased]: https://github.com/zeynalnia/icloudjs/compare/v2.1.1...HEAD
+[Unreleased]: https://github.com/zeynalnia/icloudjs/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/zeynalnia/icloudjs/compare/v2.1.1...v2.2.0
 [2.1.1]: https://github.com/zeynalnia/icloudjs/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/zeynalnia/icloudjs/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/zeynalnia/icloudjs/compare/v1.1.0...v2.0.0
