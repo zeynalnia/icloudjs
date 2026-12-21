@@ -34,6 +34,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on. With encryption on (the default) and no `--encryption-key-file`, the
   session key lives in the keychain, so the CLI stops with exit code 2 and
   names those two flags instead of failing with a raw keychain error.
+- Upgraded `tough-cookie` 4 → 6, which ships its own TypeScript types
+  (`@types/tough-cookie` is no longer needed). Cookie files saved by earlier
+  versions load unchanged. The `CookieJar` and `Cookie` types in the public
+  typings (`SessionStore.jar`, `IcloudHttpService.getAllCookies()`) now come
+  from tough-cookie 6. jsicloud never exported `CookieJar.Serialized`; this
+  only affects your own code that used `@types/tough-cookie` types such as
+  `CookieJar.Serialized` (now `SerializedCookieJar`). Minor tough-cookie 6
+  behaviour differences: Secure cookies are now sent to `http://localhost`, and
+  calendar-invalid Expires dates (e.g. 31 Feb) now yield a session cookie.
 
 ### Security
 

@@ -23,10 +23,7 @@
  */
 import { promises as fs } from 'fs';
 import * as path from 'path';
-import { CookieJar } from 'tough-cookie';
-
-/** tough-cookie's serialized-jar JSON shape (re-aliased for readability). */
-type SerializedCookieJar = CookieJar.Serialized;
+import { CookieJar, SerializedCookieJar } from 'tough-cookie';
 
 import { SessionData } from '../interfaces/session-data.interface';
 import { SessionCipher } from './session-cipher';
@@ -163,15 +160,9 @@ export class SessionStore {
     }
 
     try {
-      return await new Promise<CookieJar>((resolve, reject) => {
-        CookieJar.deserialize(serialized as SerializedCookieJar, (err, jar) => {
-          if (err || !jar) {
-            reject(err ?? new Error('CookieJar.deserialize returned no jar'));
-            return;
-          }
-          resolve(jar);
-        });
-      });
+      // Jars written by tough-cookie 4.x use the same serialized shape
+      // (`version`/`storeType`/options/`cookies`) and load unchanged.
+      return await CookieJar.deserialize(serialized);
     } catch {
       // Structurally valid JSON but not a valid serialized jar — fresh jar.
       return new CookieJar();
@@ -192,15 +183,7 @@ export class SessionStore {
 
   /** Serialize the cookie jar (including discarded/expired cookies) to disk. */
   async saveCookies(): Promise<void> {
-    const serialized = await new Promise<SerializedCookieJar>((resolve, reject) => {
-      this.jar.serialize((err, json) => {
-        if (err || !json) {
-          reject(err ?? new Error('CookieJar.serialize returned no data'));
-          return;
-        }
-        resolve(json);
-      });
-    });
+    const serialized = await this.jar.serialize();
     const json = JSON.stringify(serialized);
     // mode 0o600: the cookie jar carries the auth cookies — owner-only on creation.
     // With a cipher we write the encrypted Buffer; otherwise the plaintext JSON.
