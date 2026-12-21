@@ -66,16 +66,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Windows:** nothing to do; stored passwords and session keys are kept
   (derived from both libraries' source; not verified on Windows).
 - **Linux:** the password and session key that 2.x stored are not visible to
-  3.0.0. Store the password again (the CLI offers "Save password in keyring?"
-  after an interactive sign-in, or call
-  `SecretsService.storePasswordInKeyring`). The encrypted session left by 2.x
-  then raises `PyiCloudSessionKeyMissingException` (CLI: exit code 2, naming the
-  files). Either delete those files and sign in again, which needs two-factor
-  authentication, or keep the session by passing the old key as a key file:
-  the 2.x entries are still in your Secret Service, so with `secret-tool`
-  (package `libsecret-tools`) `secret-tool lookup service
-  jsicloud://session-encryption-key account <Apple ID> > icloud.key` writes it
-  out for `--encryption-key-file icloud.key` / `encryptionKeyFile`.
+  3.0.0. The first run that finds the encrypted session left by 2.x stops with
+  `PyiCloudSessionKeyMissingException` (CLI: exit code 2, naming the files),
+  before signing in. Either:
+  - delete those files and sign in again, which needs two-factor
+    authentication; or
+  - keep the session by passing the old key as a key file. The 2.x entries are
+    still in your Secret Service, so with `secret-tool` (package
+    `libsecret-tools`) `(umask 077; secret-tool lookup service
+    jsicloud://session-encryption-key account <Apple ID> > icloud.key)` writes
+    it to an owner-only file for `--encryption-key-file icloud.key` /
+    `encryptionKeyFile` (this recovery step is untested).
+
+  Then store the password again: the CLI offers "Save password in keyring?"
+  after an interactive sign-in, or call `SecretsService.storePasswordInKeyring`.
+  Once migrated, `secret-tool clear service <service> account <Apple ID>`
+  removes the leftover 2.x items (services `pyicloud://icloud-password` and
+  `jsicloud://session-encryption-key`).
 
 ## [2.2.0] - 2026-12-21
 
