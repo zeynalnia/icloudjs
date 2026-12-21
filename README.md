@@ -102,6 +102,17 @@ All eight iCloud services are ported, reachable from a single authenticated
   Windows). On Linux CI/headless boxes you may need `libsecret-1-dev` and a
   D-Bus session, or you can always pass `password` explicitly to avoid the
   keyring entirely.
+  keytar is loaded **only when the keychain is used** (no `password` passed, or
+  encryption on without an `encryptionKeyFile`), so a missing/unbuilt binding
+  does not break `import 'jsicloud'`. **npm >= 12 blocks dependency install
+  scripts by default**, which leaves keytar unbuilt: if you rely on the
+  keychain, run `npm install-scripts approve keytar` in your project and
+  reinstall. Otherwise keychain calls fail with `The OS keychain is
+  unavailable: …` (`PyiCloudKeychainUnavailableException`); so do calls on a
+  keytar that loads but has no secret store to talk to (headless Linux without
+  a Secret Service). Without a keychain the CLI needs `--password` plus
+  `--encryption-key-file <path>` or `--no-encrypt`; a default (encrypted) run
+  without a key file stops with exit code 2 naming those flags.
 - Peer-style runtime deps: `@nestjs/common` / `@nestjs/core` `^11.0.0`.
 
 ---
@@ -398,7 +409,7 @@ Every flag has a short and long form (short flags are case-sensitive).
 | `-p, --password <password>` | Apple ID password; if omitted, fetched from the keyring. |
 | `-c, --china-mainland` | Use the China-mainland (`.com.cn`) endpoints. |
 | `-n, --non-interactive` | Disable interactive prompts for the whole run. |
-| `-D, --delete-from-keyring` | Delete the stored password for this username, then continue to login. |
+| `-D, --delete-from-keyring` | Delete the stored password for this username, then continue to login (warns and continues when the keychain is unavailable). |
 | `--no-encrypt` | Store session & cookies as plaintext (debugging only); encryption is on by default. |
 | `-k, --encryption-key-file <path>` | Path to a base64-encoded 32-byte session-encryption key (overrides the keychain). |
 | `-l, --list` | Short listing for each device. |
@@ -422,7 +433,7 @@ Every flag has a short and long form (short flags are case-sensitive).
 |---|---|
 | `0` | Success. |
 | `1` | Failed 2FA / 2SA verification (bad/failed code, or failed code send). |
-| `2` | Usage error — missing username, missing password, or invalid arguments. |
+| `2` | Usage error — missing username, missing password, invalid arguments, or encryption on without `--encryption-key-file` while the OS keychain is unavailable. |
 
 > Bad credentials are retried twice; after the **third** consecutive failed login
 > the CLI throws `Error('Bad username or password for <user>')` rather than
@@ -617,7 +628,9 @@ To disable encryption entirely (plaintext at rest — **debugging only**), pass
 > usually unavailable (no D-Bus session / unlocked keyring), so the auto-generate
 > path cannot store a key. Prefer an explicit key file there: set
 > `encryptionKeyFile` (or pass `--encryption-key-file <path>` to the CLI) so the
-> same key is used on every run without touching the keychain.
+> same key is used on every run without touching the keychain. Without a usable
+> keychain, a CLI run with encryption on and no `--encryption-key-file` stops
+> with exit code 2 rather than falling back to plaintext.
 
 If a `.session`/`.cookies.json` file was written with a different key (or is
 corrupted), reading it throws `PyiCloudSessionDecryptionException` — pass the
@@ -636,6 +649,7 @@ PyiCloudException (extends Error)
 ├── PyiCloudFailedLoginException        ← SIBLING of the API exception, not a child
 ├── PyiCloud2SARequiredException
 ├── PyiCloudNoStoredPasswordAvailableException
+├── PyiCloudKeychainUnavailableException     ← OS keychain unusable (.cause = underlying error)
 ├── PyiCloudNoDevicesException
 └── PyiCloudSessionDecryptionException     ← session/cookie decrypt failed (wrong key or corrupt)
 ```

@@ -11,10 +11,13 @@
 import { Injectable } from '@nestjs/common';
 import * as readline from 'readline/promises';
 import { Writable } from 'stream';
-import * as keytar from 'keytar';
 
 import { KEYRING_SERVICE } from '../constants';
-import { PyiCloudNoStoredPasswordAvailableException } from '../exceptions/icloud.exceptions';
+import { loadKeytar } from './keytar-loader';
+import {
+  PyiCloudKeychainUnavailableException,
+  PyiCloudNoStoredPasswordAvailableException,
+} from '../exceptions/icloud.exceptions';
 
 /**
  * Re-export of the casing helper so it is reachable from the secrets module's
@@ -33,12 +36,19 @@ export class SecretsService {
    * TIME (a default-parameter expression), not once at import (the Python bug
    * captured `sys.stdout.isatty()` at import time).
    *
+   * When the keychain itself is unavailable (keytar failed to load, or the
+   * secret store rejected the call) an interactive call prompts instead, just
+   * as for an empty keychain.
+   *
    * @param username    The Apple ID.
    * @param interactive Whether prompting is allowed. Defaults to the current
    *                    TTY state, evaluated on each call.
    * @returns The resolved password.
+   *
    * @throws PyiCloudNoStoredPasswordAvailableException when no stored password
    *         exists and the session is non-interactive.
+   * @throws PyiCloudKeychainUnavailableException when the keychain is
+   *         unavailable and the session is non-interactive.
    */
   async getPassword(
     username: string,
@@ -47,7 +57,10 @@ export class SecretsService {
     try {
       return await this.getPasswordFromKeyring(username);
     } catch (err) {
-      if (err instanceof PyiCloudNoStoredPasswordAvailableException) {
+      if (
+        err instanceof PyiCloudNoStoredPasswordAvailableException ||
+        err instanceof PyiCloudKeychainUnavailableException
+      ) {
         if (!interactive) {
           throw err;
         }
@@ -75,9 +88,11 @@ export class SecretsService {
    *
    * @throws PyiCloudNoStoredPasswordAvailableException when keytar resolves
    *         `null` (no entry).
+   * @throws PyiCloudKeychainUnavailableException when the keychain is
+   *         unavailable.
    */
   async getPasswordFromKeyring(username: string): Promise<string> {
-    const result = await keytar.getPassword(KEYRING_SERVICE, username);
+    const result = await loadKeytar().getPassword(KEYRING_SERVICE, username);
     if (result === null || result === undefined) {
       throw new PyiCloudNoStoredPasswordAvailableException(
         `No pyicloud password for ${username} could be found in the system ` +
@@ -90,12 +105,12 @@ export class SecretsService {
 
   /** Store (or overwrite) the password for `username` in the keyring. */
   async storePasswordInKeyring(username: string, password: string): Promise<void> {
-    await keytar.setPassword(KEYRING_SERVICE, username, password);
+    await loadKeytar().setPassword(KEYRING_SERVICE, username, password);
   }
 
   /** Delete the stored password for `username` from the keyring. */
   async deletePasswordInKeyring(username: string): Promise<void> {
-    await keytar.deletePassword(KEYRING_SERVICE, username);
+    await loadKeytar().deletePassword(KEYRING_SERVICE, username);
   }
 
   /**

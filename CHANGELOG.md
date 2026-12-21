@@ -7,6 +7,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `keytar` is loaded lazily, on the first OS-keychain call, instead of when
+  jsicloud is imported. A keytar whose native binary was never built (npm >= 12
+  blocks dependency install scripts unless approved) or that cannot load
+  (e.g. no libsecret on Linux) no longer crashes `require('jsicloud')`. Callers
+  that pass `password` and an `encryptionKeyFile` (or `encrypt: false`) never
+  load it. Keychain calls that do need it now fail at that call (not at import)
+  with the new `PyiCloudKeychainUnavailableException` (a `PyiCloudException`,
+  original error in `cause`) explaining the fix. This includes
+  `IcloudAuthService.create` when encryption is on (the default) and no
+  `encryptionKeyFile` is given.
+- A keytar that loads but whose secret store rejects the call (typically
+  headless Linux with no Secret Service on D-Bus: "The name
+  org.freedesktop.secrets was not provided by any .service files") now also
+  raises `PyiCloudKeychainUnavailableException` instead of a plain `Error`. An
+  empty keychain is still `PyiCloudNoStoredPasswordAvailableException`.
+- `SecretsService.getPassword` prompts for the password in an interactive
+  session when the keychain is unavailable, as it already did for an empty one.
+- The `jsicloud` CLI no longer needs the keychain when it is not used: with
+  `--password` plus `--no-encrypt` or `--encryption-key-file <path>` it signs
+  in without touching keytar (it skips the "Save password in keyring?" offer
+  and the stale-password cleanup), when it cannot read a password it says why
+  before "No password supplied", and `--delete-from-keyring` warns and carries
+  on. With encryption on (the default) and no `--encryption-key-file`, the
+  session key lives in the keychain, so the CLI stops with exit code 2 and
+  names those two flags instead of failing with a raw keychain error.
+- Upgraded `tough-cookie` 4 → 6, which ships its own TypeScript types
+  (`@types/tough-cookie` is no longer needed). Cookie files saved by earlier
+  versions load unchanged. The `CookieJar` and `Cookie` types in the public
+  typings (`SessionStore.jar`, `IcloudHttpService.getAllCookies()`) now come
+  from tough-cookie 6. jsicloud never exported `CookieJar.Serialized`; this
+  only affects your own code that used `@types/tough-cookie` types such as
+  `CookieJar.Serialized` (now `SerializedCookieJar`). Minor tough-cookie 6
+  behaviour differences: Secure cookies are now sent to `http://localhost`, and
+  calendar-invalid Expires dates (e.g. 31 Feb) now yield a session cookie.
+
+### Security
+
+- Upgraded `uuid` 9 → 11.1.1 (uuid ≤ 10 is deprecated; fixes
+  [GHSA-w5hq-g745-h8pq](https://github.com/advisories/GHSA-w5hq-g745-h8pq)).
+  jsicloud only calls `v1()`/`v4()` without a buffer, so the advisory was not
+  reachable, but scanners flagged it.
+
 ### Fixed
 
 - Sign-in errors Apple returns as `serviceErrors` / `service_errors`
@@ -23,18 +67,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `2xx` `signin/init` reply that isn't the SRP payload now fails with
   `Unexpected signin/init response (HTTP <status>, <content-type>)` instead of
   `Unsupported SRP protocol: undefined`.
-
-### Changed
-
-- Upgraded `tough-cookie` 4 → 6, which ships its own TypeScript types
-  (`@types/tough-cookie` is no longer needed). Cookie files saved by earlier
-  versions load unchanged. The `CookieJar` and `Cookie` types in the public
-  typings (`SessionStore.jar`, `IcloudHttpService.getAllCookies()`) now come
-  from tough-cookie 6. jsicloud never exported `CookieJar.Serialized`; this
-  only affects your own code that used `@types/tough-cookie` types such as
-  `CookieJar.Serialized` (now `SerializedCookieJar`). Minor tough-cookie 6
-  behaviour differences: Secure cookies are now sent to `http://localhost`, and
-  calendar-invalid Expires dates (e.g. 31 Feb) now yield a session cookie.
 
 ## [2.1.1] - 2026-12-20
 

@@ -43,6 +43,16 @@ npm i jsicloud
   keychain is unavailable (typical for **cron/headless**), **pass `password`
   explicitly** AND **set `encryptionKeyFile`** (a base64 key file) — or disable
   encryption with `encrypt: false` — so keytar is never touched.
+  keytar is loaded lazily, on the first keychain call, so it never breaks the
+  import itself. Under npm >= 12 (dependency install scripts blocked by default)
+  approve it with `npm install-scripts approve keytar` if the keychain is used.
+  A keychain that cannot be used — keytar fails to load, or it loads but the
+  secret store rejects the call (no Secret Service on D-Bus) — raises
+  `PyiCloudKeychainUnavailableException` (original error in `cause`); an empty
+  keychain is still `PyiCloudNoStoredPasswordAvailableException`. The CLI
+  equivalent is `--password` plus `--encryption-key-file <path>` or
+  `--no-encrypt`; a default (encrypted) CLI run without a key file exits `2`
+  naming those flags.
 - If you import the NestJS module, ensure `import 'reflect-metadata';` runs once
   at process start (Nest apps already do this).
 
@@ -247,6 +257,7 @@ Catch these (all extend `PyiCloudException`, exported from the barrel):
 | `PyiCloudServiceNotActivatedException` | Webservice not provisioned (`getWebserviceUrl` miss) **or** Photos library not finished indexing | The service/library isn't ready; retry later or skip it. (Subclass of `PyiCloudAPIResponseException`.) |
 | `PyiCloudNoDevicesException` | Find My iPhone has no devices, or `fmip.get(...)` missed | Account has no devices / bad id. |
 | `PyiCloudNoStoredPasswordAvailableException` | No `password` given and keyring has no entry (non-interactive) | Pass `password` or store one in the keyring. |
+| `PyiCloudKeychainUnavailableException` | The OS keychain is unusable: keytar failed to load, or the secret store rejected the call (e.g. no Secret Service on headless Linux). `.cause` holds the underlying error | Pass `password` and `encryptionKeyFile` (or `encrypt: false`); or install keytar / start a secret store. |
 | `PyiCloudSessionDecryptionException` | A persisted session/cookie file could not be decrypted (wrong key or corrupted) | Provide the correct `encryptionKeyFile`, or delete the `cookieDir` files to start fresh. |
 | `PyiCloudAPIResponseException` | Generic iCloud API error | Has `.reason: string` and `.code?: string \| number`. |
 
