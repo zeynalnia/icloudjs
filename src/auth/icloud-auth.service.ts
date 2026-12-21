@@ -297,7 +297,7 @@ export class IcloudAuthService implements IcloudAuthLike {
       } catch (error) {
         if (error instanceof PyiCloudAPIResponseException) {
           throw new PyiCloudFailedLoginException(
-            'Invalid email/password combination.',
+            signInFailureMessage(error.code),
             error,
           );
         }
@@ -338,10 +338,22 @@ export class IcloudAuthService implements IcloudAuthLike {
       { data: JSON.stringify(init), headers: this.getAuthHeaders() },
     );
 
-    const proof = await authenticator.getComplete(
-      this.user.password,
-      initResp.data,
-    );
+    // A 2xx reply that is not the SRP init payload (non-JSON body, or JSON
+    // without salt/b/protocol) would otherwise fail deep inside the SRP math
+    // as "Unsupported SRP protocol: undefined". Fail here with what Apple sent.
+    const initData = initResp.data as unknown;
+    if (!isSrpInitResponse(initData)) {
+      const contentType = String(
+        (initResp.headers as Record<string, unknown> | undefined)?.['content-type'] ?? 'unknown',
+      );
+      throw new PyiCloudAPIResponseException(
+        `Unexpected signin/init response (HTTP ${initResp.status}, ${contentType}): ` +
+          'missing SRP salt/b/protocol',
+        initResp.status,
+      );
+    }
+
+    const proof = await authenticator.getComplete(this.user.password, initData);
 
     const trustTokens = this.store.sessionData.trust_token
       ? [this.store.sessionData.trust_token]
@@ -834,4 +846,35 @@ export class IcloudAuthService implements IcloudAuthLike {
     }
     return this._fmip;
   }
+}
+
+/** Apple's idmsa error codes for the sign-in failures we name explicitly. */
+const APPLE_ACCOUNT_LOCKED = -20209;
+const APPLE_BAD_CREDENTIALS = -20101;
+
+/**
+ * Message for a failed SRP sign-in, keyed by Apple's error code. Only Apple's
+ * bad-credentials code claims a wrong password; everything else (throttling
+ * 503s, locked accounts, unexpected replies) says "Sign-in failed" and lets
+ * {@link PyiCloudFailedLoginException} append Apple's own reason/code.
+ */
+function signInFailureMessage(code: string | number | undefined): string {
+  if (code === APPLE_ACCOUNT_LOCKED) {
+    return 'Apple Account is locked for security reasons. Unlock it at https://iforgot.apple.com.';
+  }
+  if (code === APPLE_BAD_CREDENTIALS) {
+    return 'Invalid email/password combination.';
+  }
+  return 'Sign-in failed.';
+}
+
+/** True when `data` has the fields `GsaSrpAuthenticator.getComplete` needs. */
+function isSrpInitResponse(data: unknown): data is ServerSrpInitResponse {
+  if (!data || typeof data !== 'object') return false;
+  const d = data as Record<string, unknown>;
+  return (
+    typeof d.salt === 'string' &&
+    typeof d.b === 'string' &&
+    typeof d.protocol === 'string'
+  );
 }

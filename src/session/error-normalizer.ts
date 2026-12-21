@@ -65,7 +65,49 @@ export function extractReasonCode(body: unknown): {
     code = data.serverErrorCode as string | number;
   }
 
+  // idmsa (sign-in / 2FA) errors arrive as `serviceErrors` — or snake_case
+  // `service_errors` — `[{ code: "-20209", message: "…" }]`, often on a 4xx
+  // JSON reply that the HTTP layer otherwise passes through (e.g. a 403 on
+  // `signin/complete` for a locked account). Without this they were silently
+  // treated as success. Lower priority than the fields above (preserve).
+  if (reason === undefined) {
+    const first = firstServiceError(data.serviceErrors ?? data.service_errors);
+    if (first) {
+      reason = first.message;
+      if (code === undefined) code = first.code;
+    }
+  }
+
   return { reason, code };
+}
+
+/**
+ * First usable entry of an idmsa `serviceErrors` array. Numeric-string codes
+ * (`"-20209"`) become numbers so they compare equal to the numeric constants
+ * the auth flow checks (e.g. `-21669` for a wrong 2FA code).
+ */
+function firstServiceError(
+  list: unknown,
+): { message: string; code?: string | number } | undefined {
+  if (!Array.isArray(list)) return undefined;
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object') continue;
+    const e = entry as Record<string, unknown>;
+    const message =
+      typeof e.message === 'string' && e.message.length > 0
+        ? e.message
+        : typeof e.title === 'string' && e.title.length > 0
+          ? e.title
+          : undefined;
+    if (!message) continue;
+    let code: string | number | undefined;
+    if (typeof e.code === 'number') code = e.code;
+    else if (typeof e.code === 'string' && e.code.length > 0) {
+      code = /^-?\d+$/.test(e.code) ? Number(e.code) : e.code;
+    }
+    return { message, code };
+  }
+  return undefined;
 }
 
 /**

@@ -711,9 +711,16 @@ you need to map raw iCloud error bodies to these exceptions yourself.
 
 ## Troubleshooting
 
-**`Bad username or password` — but the password is correct.** A failed login now
-surfaces Apple's actual reason/code (e.g. `↳ Invalid email/password combination.
-— Apple responded: Service Temporarily Unavailable (503)`). Use that detail:
+**`Bad username or password` — but the password is correct.** A failed login
+surfaces Apple's actual reason/code (e.g. `↳ Sign-in failed. — Apple responded:
+Service Temporarily Unavailable (503)`). Only Apple's bad-credentials code
+(`-20101`) is reported as `Invalid email/password combination.`. Use that detail:
+
+- **`-20209` — `Apple Account is locked for security reasons.`** Apple locked the
+  account, typically after repeated failed sign-ins. Passkey sign-ins in a browser
+  may still work while the account is locked, so a working icloud.com login does
+  not rule this out. Unlock it at [iforgot.apple.com](https://iforgot.apple.com)
+  (or on a trusted device), and stop automated retries until it's unlocked.
 
 - **`503 Service Temporarily Unavailable`** from `idmsa.apple.com` is almost
   never a wrong password. Apple **deprecated the legacy plaintext sign-in** (it
