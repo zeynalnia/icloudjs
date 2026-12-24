@@ -67,7 +67,7 @@
     "eslint-config-prettier": "^10.1.8",
     "globals": "^17.15.0",
     "jest": "^30.5.2",
-    "nock": "^14.0.15",
+    "nock": "^15.0.7",
     "prettier": "^3.3.0",
     "ts-jest": "^29.2.0",
     "ts-node": "^10.9.2",
